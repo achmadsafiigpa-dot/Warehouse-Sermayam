@@ -1,65 +1,74 @@
 # Warehouse Management System Sermayam (versi konsep Workshop GPA)
 
-Aplikasi web statis di **GitHub Pages**, login dan database di **Firebase** (Authentication + Firestore). Tidak ada server sendiri dan tidak ada proses build. Struktur, tampilan, dan alur kerjanya disamakan dengan sistem gudang di Workshop GPA.
+Aplikasi web statis di **GitHub Pages**, login dan database di **Firebase** (Authentication + Firestore). Tanpa server sendiri dan tanpa proses build.
 
 ```
-site/                  index.html, firebase-config.js, stok-awal.js
+site/                  index.html, firebase-config.js, stok-awal.js (lokal saja)
 firestore.rules        aturan keamanan database
 firebase.json          untuk deploy rules lewat Firebase CLI (opsional)
 .github/workflows/     deploy otomatis ke GitHub Pages
 ```
 
-## Menu
+## Menu dan alur kerja
 
-| Menu | Isi |
+| Menu | Fungsi |
 |---|---|
-| Dashboard Gudang | barang perlu di-order (dengan saran jumlah), BPPB dan qty bulan ini, pengeluaran per divisi, fast/slow/tidak bergerak |
-| Barang Datang | penerimaan barang (No. PO, DO, GR, divisi PR, penerima). Menambah stok otomatis |
-| Register BPPB | daftar bukti pengeluaran barang, status Draft, Release, Disetujui, Ditolak |
-| Cetak BPPB | isi item dan cetak (setengah kertas 3-ply, continuous, A4) |
-| Stok Material | stok awal + datang − keluar, status AMAN / REORDER / HABIS / MINUS, filter kategori |
-| Master Data | divisi, petugas gudang, nama perusahaan, WhatsApp |
+| Dashboard Gudang | barang perlu di-order, BPPB dan qty bulan ini, non inventory belum diambil, pengeluaran per divisi, fast/slow moving |
+| **Barang Datang** | input penerimaan **per nomor DO**, satu DO berisi banyak material. Tampil dikelompokkan per DO |
+| **Non Inventory** | pemantauan barang transit yang belum diambil user, dengan centang, follow up WhatsApp, dan tombol buat surat jalan |
+| **Surat Jalan** | daftar dan cetak surat jalan pengambilan barang non inventory |
+| Register BPPB, Cetak BPPB | pengeluaran barang inventory dari stok (Draft, Release, Disetujui/Ditolak) |
+| Stok Material | stok awal + datang − keluar, status AMAN / REORDER / HABIS / MINUS |
+| Master Data | divisi + manager + WhatsApp, PR creator + WhatsApp, petugas gudang, nama perusahaan |
 
-Aturan stok: stok akhir = stok awal + barang datang − barang keluar (BPPB). BPPB yang **ditolak** tidak dihitung, jadi stoknya kembali. Jumlah pada BPPB tidak boleh melebihi stok. Item BPPB terkunci setelah di-Release. Nomor BPPB berurutan per bulan, contoh `BPPB/202612/0001` dan `SJK/202612/0001`.
+### Barang datang per DO
+Isi No. DO, tanggal, GR, penerima, lalu tambah baris material (kode, nama, satuan, jenis, qty, PO, divisi PR, PR creator). Baris baru menyalin PO, divisi, dan PR creator dari baris sebelumnya.
+
+- **Inventory**: langsung menambah stok. Jika kodenya belum ada di Stok Material, barangnya otomatis ditambahkan (stok awal 0).
+- **Non inventory (transit)**: tidak masuk stok, masuk halaman Non Inventory. Jenis terisi otomatis: kode berawalan **2** = non inventory, selain itu inventory. Bisa diubah per baris. Divisi wajib diisi untuk non inventory.
+- Satu No. DO hanya boleh tercatat sekali. Untuk menambah barang pada DO yang sudah ada, pakai **Ubah**. DO yang barangnya sudah diambil tidak bisa diubah atau dihapus sebelum surat jalannya dibatalkan.
+
+### Non Inventory dan surat jalan
+Kolom: umur (hari belum diambil), tanggal datang, DO, kode, nama, qty, PO, divisi, PR creator, manager divisi, kontak, status.
+
+- **Kontak** diambil dari Master Data: nomor PR creator, jika kosong nomor manager divisi.
+- **Follow up** membuka pesan WhatsApp yang bisa diedit sebelum dikirim. Jika memilih satu divisi di filter, muncul tombol **Follow up divisi** yang mengirim daftar semua barang divisi itu yang belum diambil.
+- **Centang** barang yang akan diambil (bisa dari DO berbeda), klik **Buat Surat Jalan**, isi tanggal, tujuan, dan pengambil. Nomor otomatis berurutan per bulan, contoh `SJ/202612/0001`. Barang berubah status menjadi Diambil dan tercatat nomor SJ-nya.
+- Salah centang atau salah isi: **Batalkan** di menu Surat Jalan, barang kembali berstatus belum diambil.
+
+### Aturan stok
+Stok akhir = stok awal + barang datang (inventory) − barang keluar (BPPB). BPPB yang ditolak tidak dihitung. Jumlah di BPPB tidak boleh melebihi stok. Item BPPB terkunci setelah di-Release.
 
 ## 1. Proyek Firebase
-
-Pakai proyek `warehouse-sermayam` yang sudah ada, atau buat baru dan tempel konfigurasinya ke `site/firebase-config.js`.
-
-1. **Build > Firestore Database > Create database** (lokasi `asia-southeast2`, mode production). Realtime Database lama tidak dipakai lagi.
+1. **Build > Firestore Database > Create database** (`asia-southeast2`, mode production).
 2. **Build > Authentication > Sign-in method > Email/Password > Enable**.
-3. Di **Firestore Database > Rules**, ganti seluruh isi dengan isi `firestore.rules`, lalu **Publish**.
+3. **Firestore Database > Rules**: ganti seluruh isi dengan `firestore.rules`, lalu **Publish**.
 
-Peran pengguna:
-
-| Peran | Bisa lihat | Bisa ubah data | Setujui / tolak BPPB |
+| Peran | Lihat | Ubah data | Setujui BPPB |
 |---|---|---|---|
 | viewer | ya | tidak | tidak |
 | editor | ya | ya | tidak |
 | admin | ya | ya | ya |
 
 ## 2. Admin pertama
-
-1. **Authentication > Users > Add user** (email + kata sandi). Salin **User UID**.
-2. **Firestore Database > Start collection**: Collection ID `users`, Document ID = UID tadi, field `role` (string) = `admin`.
-3. Pengguna lain: ulangi dengan `role` = `editor` atau `viewer`. Ini menggantikan daftar `ADMINS` di kode dan menu Akses Editor pada versi lama.
+1. **Authentication > Users > Add user**, salin **User UID**.
+2. **Firestore Database > Start collection**: ID `users`, Document ID = UID, field `role` (string) = `admin`.
+3. Pengguna lain: ulangi dengan `role` = `editor` atau `viewer`.
 
 ## 3. GitHub Pages
-
-1. Unggah isi folder ini ke repo GitHub. **Settings > Pages > Source: GitHub Actions**.
-2. Push ke `main`. Alamatnya `https://<username>.github.io/<nama-repo>/`.
+1. Unggah isi folder ini ke repo. **Settings > Pages > Source: GitHub Actions**.
+2. Push ke `main`. Alamat: `https://<username>.github.io/<nama-repo>/`.
 3. Firebase: **Authentication > Settings > Authorized domains > Add domain** `<username>.github.io`.
 
-## 4. Muat data
+## 4. Memuat stok awal (sekali saja)
+`site/stok-awal.js` berisi data stok perusahaan dan sudah ada di `.gitignore` agar tidak ikut ke repo publik. Cara memuatnya:
 
-Login sebagai admin lalu:
+1. Di komputer, buka terminal di folder `site/`, jalankan `python -m http.server 8000`.
+2. Buka `http://localhost:8000`, login sebagai admin, lalu **Stok Material > Muat stok awal** (994 baris).
+3. Data tersimpan di Firestore, file tidak dipakai lagi.
 
-1. **Stok Material > Muat stok awal**: memasukkan 994 baris dari `stok-awal.js` (kode, kategori, group, kegunaan, store, bin, stok awal, minimum). Kode barang memakai Kode Yonyou; jika kosong dipakai `ACC-<kode Accurate>`; jika bentrok diberi akhiran bin. Tombol ini aman diulang, kode yang sudah ada tidak ditimpa.
-2. **Master Data**: isi nama perusahaan, divisi, petugas gudang, WhatsApp.
-3. Data dari versi lama (opsional): di Firebase Console buka Realtime Database, node `wms_sermayam_v6_5`, menu **Export JSON**. Di aplikasi pilih **Impor data lama Sermayam**. Yang diimpor: material, kedatangan yang sudah GR (kode berawalan 1 atau 3), dan pengeluaran berstatus Dikeluarkan (otomatis berstatus Disetujui). Dijalankan sekali; data ganda dilewati.
+Lalu isi **Master Data**: divisi dan manager (beserta WhatsApp), PR creator, petugas gudang, nama perusahaan.
 
-**Ekspor data (JSON)** membuat cadangan seluruh tabel, **Impor data (JSON)** memulihkannya (menimpa). Lakukan ekspor rutin. Setiap tabel adalah satu dokumen Firestore (batas 1 MiB), jadi tabel barang datang atau det perlu dipecah per tahun jika sudah sangat besar.
-
-## Yang tidak dibawa dari versi lama
-
-Tab PR/PO dan pelacakan PO parsial, kedatangan tipe servis (kode berawalan 2) beserta status "sudah diambil", GRRN/batch PDF, info dan reminder WhatsApp per divisi, serta unggah/tempel Excel ke grid. Bila masih dibutuhkan, bisa ditambahkan sebagai menu baru di atas struktur ini.
+## Catatan
+- Setiap tabel adalah satu dokumen Firestore (batas 1 MiB). Tabel barang datang bisa sampai kira-kira 3.000 baris barang; bila mendekati, arsipkan data tahun lalu.
+- Fitur lama yang tidak dibawa: tab PR/PO dengan pelacakan PO parsial, GRRN/batch PDF, serta unggah Excel ke grid.
