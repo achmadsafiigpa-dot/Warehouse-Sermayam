@@ -72,3 +72,11 @@ Lalu isi **Master Data**: divisi dan manager (beserta WhatsApp), PR creator, pet
 ## Catatan
 - Setiap tabel adalah satu dokumen Firestore (batas 1 MiB). Tabel barang datang bisa sampai kira-kira 3.000 baris barang; bila mendekati, arsipkan data tahun lalu.
 - Fitur lama yang tidak dibawa: tab PR/PO dengan pelacakan PO parsial, GRRN/batch PDF, serta unggah Excel ke grid.
+
+## Pembaruan terbaru
+- **Stok Material**: klik tanda ▸ pada baris untuk melihat rincian transaksi (stok awal, barang datang, keluar BPPB, saldo berjalan).
+- **Foto material**: tombol Foto di Stok Material (gambar dikompres otomatis, disimpan di Firestore koleksi `foto` dan `fth`, tanpa Firebase Storage). Thumbnail muncul saat memilih barang di Item BPPB dan bisa di-zoom. **Publish ulang `firestore.rules`** agar unggah foto berjalan.
+- **Surat Jalan Keluar (SJK)**: judul dokumen baru, nomor digeser dari tepi cetak, kolom TTD: Dibuat oleh = Admin Warehouse, Menyerahkan (petugas gudang), Mengetahui, Sopir, Diterima. Tombol Ubah untuk melengkapi SJK lama.
+- **Approve BPPB**: tombol Approve/Reject untuk admin dan email yang diisi di Master Data > "Email yang boleh Approve BPPB".
+- **Barang Datang**: paste dari Excel beberapa kolom (kode, nama, satuan, jenis, qty, PO, divisi, PR) mulai dari sel yang dipilih.
+- **Dashboard**: kartu stok, transit, tren 30 hari, komposisi stok per kategori, saran pengelolaan, aksi cepat.

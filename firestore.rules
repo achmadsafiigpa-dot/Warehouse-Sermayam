@@ -23,6 +23,16 @@ service cloud.firestore {
       allow write: if hasProfile() && role() in ['admin', 'editor'];
     }
 
+    // Foto material: foto/{id} = gambar besar, fth/{id} = thumbnail
+    match /foto/{id} {
+      allow read: if hasProfile();
+      allow write: if hasProfile() && role() in ['admin', 'editor'];
+    }
+    match /fth/{id} {
+      allow read: if hasProfile();
+      allow write: if hasProfile() && role() in ['admin', 'editor'];
+    }
+
     match /{other=**} {
       allow read, write: if false;
     }
