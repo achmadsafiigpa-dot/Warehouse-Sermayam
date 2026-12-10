@@ -193,7 +193,7 @@ tr.dtl>td{background:var(--line2);padding:10px 14px}
 <script>
 (function(){
 'use strict';
-const NAMES=['master','cfg','stock','income','bppb','det','sjk'];
+const NAMES=['master','cfg','stock','income','bppb','det','sjk','loc'];
 const T={}; const ready={}; let fdb=null,fauth=null,AUTH='loading',ROLE=null,USER=null,unsubs=[],canWrite=false,loadNote='Memuat data…';
 const S={view:'dashg',f:{},selBPPB:null,modal:null,det:null,sel:{},gr:null,selSJ:null,exp:{},foto:null};
 const VIEWS=[['dashg','Dashboard Gudang','Gudang'],['income','Barang Datang','Penerimaan'],['noninv','Non Inventory','Penerimaan'],['sjk','Surat Jalan Keluar (SJK)','Penerimaan'],['bppb','Register SJK Inventory','Stok'],['print','Cetak SJK Inventory','Stok'],['stock','Stok Material','Stok'],['master','Master Data','Data']];
@@ -204,13 +204,19 @@ const pad=(n,l=4)=>String(n).padStart(l,'0');
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1,2)+'-'+pad(d.getDate(),2)};
 const fd=s=>{if(!s)return '';const d=new Date(s+'T00:00:00');return isNaN(d)?esc(s):d.toLocaleDateString('id-ID',{day:'2-digit',month:'short',year:'numeric'})};
 const ym=s=>(s||today()).slice(0,7).replace('-','');
-const rows=n=>(T[n]&&T[n].rows)||[];
+const rows=n=>n==='stock'?stockRows():((T[n]&&T[n].rows)||[]);
+/* stok = tbl/stock digabung tbl/loc (store, bin, flag foto). Hasil digabung di-cache selama data belum berubah. */
+let _stkSrc=null,_stkLoc=null,_stkOut=[];
+function stockRows(){const sv=T.stock,lv=T.loc;if(sv===_stkSrc&&lv===_stkLoc)return _stkOut;
+  const L={};((lv&&lv.rows)||[]).forEach(x=>{L[String(x.kode)]=x});
+  _stkOut=((sv&&sv.rows)||[]).map(x=>{const l=L[String(x.kode)];return l?{...x,store:l.store??x.store,bin:l.bin??x.bin,foto:l.foto??x.foto}:x});
+  _stkSrc=sv;_stkLoc=lv;return _stkOut}
 const M=()=>T.master||{company:'PT. Global Papua Abadi',gudang0:'Gudang',divisi:[{nama:'TEKNIK',manager:'',wa:''},{nama:'HRGA',manager:'',wa:''},{nama:'HSE',manager:'',wa:''}],pr:[],gudang:[]};
 const lc=s=>String(s||'').toLowerCase();
 const pill=(t,c)=>`<span class="pill ${c}">${esc(t)}</span>`;
 function toast(msg){const t=document.createElement('div');t.className='toast';t.setAttribute('role','status');t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),2600)}
 async function save(name,data){
-  if(!canWrite){toast('Akun Anda hanya bisa melihat data');return}
+  if(!can(areaOf(name))){toast('Akun Anda belum punya izin untuk bagian ini');return}
   T[name]=data; render();
   try{await fdb.doc('tbl/'+name).set(data)}
   catch(e){toast(e&&e.code==='permission-denied'?'Anda tidak punya izin mengubah data':'Gagal menyimpan: '+(e&&e.code||'error'))}
@@ -266,7 +272,12 @@ const head=(t,sub,btns='')=>`<div class="top noprint"><div><h1>${esc(t)}</h1><di
 const fv=(k,d='')=>S.f[k]??d;
 const searchBox=(k,ph)=>`<input type="search" id="s_${k}" data-bind="${k}" value="${esc(fv(k))}" placeholder="${esc(ph)}" aria-label="${esc(ph)}">`;
 const selBox=(k,list,blank)=>`<select id="s_${k}" data-bind="${k}" aria-label="${esc(blank)}">${opt(list,fv(k),blank)}</select>`;
-const W=(on,txt)=>canWrite?`<button class="btn pri" data-act="${on}">${txt}</button>`:'';
+/* hak akses per bagian. admin & editor penuh; fotobin hanya foto & lokasi bin; transaksi hanya barang masuk & keluar; viewer hanya lihat */
+const ROLE_PERM={admin:['stock','master','txn','loc','foto','appr'],editor:['stock','master','txn','loc','foto','appr'],fotobin:['loc','foto'],transaksi:['txn'],viewer:[]};
+const ROLE_NAME={admin:'Admin',editor:'Editor',fotobin:'Foto & Bin',transaksi:'Barang masuk & keluar',viewer:'Hanya lihat'};
+const can=a=>!!(ROLE&&ROLE_PERM[ROLE]&&ROLE_PERM[ROLE].indexOf(a)>=0);
+const areaOf=n=>n==='stock'?'stock':(n==='master'||n==='cfg')?'master':n==='loc'?'loc':'txn';
+const W=(on,txt,area)=>can(area)?`<button class="btn pri" data-act="${on}">${txt}</button>`:'';
 const ADMIN_LABEL='Admin Warehouse';
 const prog=p=>`<div class="prog"><i><b style="width:${p.p*100}%"></b></i><span>${Math.round(p.p*100)}%</span></div>`;
 const goAtr=(view,fk,fv_)=>`data-act="go" data-view="${view}"${fk?` data-fk="${fk}" data-fv="${esc(fv_)}"`:''}`;
@@ -283,10 +294,10 @@ async function download(name){
   catch(e){toast('Unduhan dibatalkan atau gagal')}
 }
 function vAuth(){
-  const box=(t,body)=>`<div class="card" style="max-width:420px;margin:12vh auto 0;padding:22px"><h1 style="font-family:var(--f-head);text-transform:uppercase;margin:0 0 4px;font-size:28px">Gudang · SJK</h1><div style="color:var(--muted);margin-bottom:14px">${t}</div>${body}</div>`;
+  const box=(t,body)=>`<div class="card" style="max-width:420px;margin:12vh auto 0;padding:22px"><h1 style="font-family:var(--f-head);text-transform:uppercase;margin:0 0 4px;font-size:28px">Gudang · Sermayam</h1><div style="color:var(--muted);margin-bottom:14px">${t}</div>${body}</div>`;
   if(AUTH==='loading')return box('Memuat…','');
   if(AUTH==='noconfig')return box('Firebase belum dikonfigurasi','<p>Isi file <span class="mono">site/firebase-config.js</span> dengan konfigurasi proyek Firebase, lalu publish ulang. Langkahnya ada di README.</p>');
-  if(AUTH==='pending')return box('Akun belum diberi akses',`<p>Minta admin membuat dokumen <span class="mono">users/${esc(USER.uid)}</span> dengan field <span class="mono">role</span> bernilai <span class="mono">editor</span> atau <span class="mono">viewer</span>.</p><button class="btn" data-act="logout">Keluar</button>`);
+  if(AUTH==='pending')return box('Akun belum diberi akses',`<p>Minta admin membuat dokumen <span class="mono">users/${esc(USER.uid)}</span> dengan field <span class="mono">role</span> bernilai <span class="mono">admin</span>, <span class="mono">editor</span>, <span class="mono">fotobin</span>, <span class="mono">transaksi</span>, atau <span class="mono">viewer</span>.</p><button class="btn" data-act="logout">Keluar</button>`);
   return box('Masuk dengan akun yang diberikan admin',`<form id="loginform" class="grid2" style="grid-template-columns:1fr"><div class="fld"><label for="lg_email">Email</label><input id="lg_email" type="email" autocomplete="username" required value="${esc(S.lgEmail||'')}"></div><div class="fld"><label for="lg_pass">Kata sandi</label><input id="lg_pass" type="password" autocomplete="current-password" required></div>${S.authErr?`<div class="banner" role="alert">${esc(S.authErr)}</div>`:''}<button class="btn pri" type="submit">Masuk</button></form>`);
 }
 async function getDl(){
@@ -315,6 +326,22 @@ function stockCalc(){
     const st=akhir<0?'MINUS':akhir<=0?'HABIS (0)':akhir<=(+s.min||0)?'REORDER / MENIPIS':'AMAN';
     return {...s,masuk:m,keluar:k,akhir,st}})}
 
+/* ---------- lokasi bin, flag foto, ganti kata sandi ---------- */
+function saveLoc(kode,patch){
+  const k=String(kode),cur=rows('loc'),ex=cur.find(x=>String(x.kode)===k);
+  const s=rows('stock').find(x=>String(x.kode)===k)||{};
+  const next={store:s.store||'',bin:s.bin||'',foto:!!s.foto,...(ex||{}),...patch,kode:k};
+  return saveRows('loc',ex?cur.map(x=>String(x.kode)===k?next:x):[...cur,next]);
+}
+function binFields(){return [{k:'store',l:'Store'},{k:'bin',l:'Bin / rak'}]}
+function openPw(){openForm('Ganti kata sandi',[{k:'old',l:'Kata sandi lama',t:'password',req:1},{k:'nw',l:'Kata sandi baru (min. 6 karakter)',t:'password',req:1},{k:'nw2',l:'Ulangi kata sandi baru',t:'password',req:1}],{},changePw)}
+async function changePw(o){
+  if(o.nw!==o.nw2){toast('Ulangi kata sandi baru belum sama');return}
+  if(o.nw.length<6){toast('Kata sandi baru minimal 6 karakter');return}
+  const u=fauth&&fauth.currentUser;if(!u)return;
+  try{await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email,o.old));await u.updatePassword(o.nw);toast('Kata sandi berhasil diganti')}
+  catch(e){const c=(e&&e.code)||'';toast(c==='auth/wrong-password'||c==='auth/invalid-credential'?'Kata sandi lama salah':c==='auth/weak-password'?'Kata sandi baru terlalu lemah':c==='auth/too-many-requests'?'Terlalu sering mencoba. Coba lagi nanti.':'Gagal mengganti kata sandi'+(c?' ('+c+')':''))}}
+
 /* ---------- stok ---------- */
 function stockFields(){const st=rows('stock');return [
  {k:'kode',l:'Kode barang (unik)',req:1},{k:'nama',l:'Nama barang',req:1,full:1},
@@ -327,10 +354,11 @@ function addStock(){openForm('Barang baru',stockFields(),{satuan:'PCS'},o=>{
   if(rows('stock').some(s=>String(s.kode)===String(o.kode))){toast('Kode barang sudah ada');return}
   saveRows('stock',[...rows('stock'),o])})}
 function editStock(kode){const s=rows('stock').find(x=>String(x.kode)===String(kode));if(!s)return;
+  if(!can('stock')){if(can('loc'))openForm('Lokasi bin · '+s.nama,binFields(),{store:s.store||'',bin:s.bin||''},o=>saveLoc(s.kode,{store:o.store,bin:o.bin}));return}
   openForm('Ubah barang',stockFields(),s,o=>{
     if(String(o.kode)!==String(kode)&&rows('stock').some(x=>String(x.kode)===String(o.kode))){toast('Kode barang sudah ada');return}
     if(String(o.kode)!==String(kode)){toast('Kode tidak bisa diganti karena dipakai transaksi. Kode lama dipertahankan.');o.kode=kode}
-    saveRows('stock',rows('stock').map(x=>String(x.kode)===String(kode)?{...x,...o}:x))})}
+    saveRows('stock',rows('stock').map(x=>String(x.kode)===String(kode)?{...x,...o}:x));saveLoc(kode,{store:o.store,bin:o.bin})})}
 function stokAwalRows(){
   const A=window.STOK_AWAL||[],seen=new Set(rows('stock').map(s=>String(s.kode))),out=[];let g=0;
   A.forEach(x=>{let k=String(x.c||'').trim()||(x.a?'ACC-'+x.a:'');
@@ -450,6 +478,7 @@ function grSave(){
   const keep=g.edit==null?rows('income'):rows('income').filter(x=>String(x.do||'')!==g.edit);
   const have=new Set(rows('stock').map(s=>String(s.kode))),stub=[];
   nw.forEach(x=>{if(x.jenis==='INV'&&!have.has(x.kode)){have.add(x.kode);stub.push({kode:x.kode,yon:x.kode,acc:'',nama:x.nama,satuan:x.sat,kategori:'',grup:'',guna:'',store:'',bin:'',awal:0,min:'',max:''})}});
+  if(stub.length&&!can('stock')){g.err=['Kode belum ada di Stok Material: '+stub.map(x=>x.kode).join(', ')+'. Minta admin atau editor menambahkannya dulu.'];renderGR();return}
   S.gr=null;document.getElementById('layer').innerHTML='';
   if(stub.length)saveRows('stock',[...rows('stock'),...stub]);
   saveRows('income',[...keep,...nw]);
@@ -545,7 +574,7 @@ function renderFoto(){
   L.innerHTML=`<div class="modalbg" data-act="mclose-bg"><div class="modal" role="dialog" aria-label="Foto material"><h3>Foto material</h3><div style="color:var(--muted);margin-bottom:8px">${esc(f.kode)} · ${esc(f.nama)}</div>
   <div style="text-align:center;min-height:140px;background:var(--line2);border-radius:8px;padding:8px">${img?`<img src="${img}" alt="Foto ${esc(f.nama)}" style="max-width:100%;max-height:50vh;border-radius:6px;cursor:zoom-in" data-act="zoomsrc">`:'<div class="empty">Belum ada foto</div>'}</div>
   ${f.busy?'<p style="color:var(--muted)">Memproses…</p>':''}
-  <div class="actions" style="justify-content:space-between"><span style="display:flex;gap:8px;flex-wrap:wrap">${canWrite?`<label class="btn">Pilih / ambil foto<input type="file" accept="image/*" id="foto_in" hidden></label>${f.cur&&!f.data?'<button class="btn del" data-act="fotodel">Hapus foto</button>':''}`:''}</span><span style="display:flex;gap:8px"><button class="btn" data-act="mclose">Tutup</button>${f.data?'<button class="btn pri" data-act="fotosave">Simpan foto</button>':''}</span></div></div></div>`}
+  <div class="actions" style="justify-content:space-between"><span style="display:flex;gap:8px;flex-wrap:wrap">${can('foto')?`<label class="btn">Pilih / ambil foto<input type="file" accept="image/*" id="foto_in" hidden></label>${f.cur&&!f.data?'<button class="btn del" data-act="fotodel">Hapus foto</button>':''}`:''}</span><span style="display:flex;gap:8px"><button class="btn" data-act="mclose">Tutup</button>${f.data?'<button class="btn pri" data-act="fotosave">Simpan foto</button>':''}</span></div></div></div>`}
 async function fotoPick(file){
   const f=S.foto;if(!f||!file)return;f.busy=true;renderFoto();
   try{f.data=await compress(file,960,.72);f.th=await compress(file,120,.7)}catch(_){toast('File bukan gambar yang valid')}
@@ -555,14 +584,14 @@ async function fotoSave(){
   try{const id=fid(f.kode),meta={kode:String(f.kode),by:(USER&&USER.email)||'',at:new Date().toISOString()};
     await fdb.doc('foto/'+id).set({...meta,img:f.data});await fdb.doc('fth/'+id).set({...meta,img:f.th});
     FOTO.full[f.kode]=f.data;FOTO.th[f.kode]=f.th;const k=f.kode;S.foto=null;document.getElementById('layer').innerHTML='';
-    await saveRows('stock',rows('stock').map(x=>String(x.kode)===String(k)?{...x,foto:true}:x));toast('Foto disimpan')}
+    await saveLoc(k,{foto:true});toast('Foto disimpan')}
   catch(e){f.busy=false;renderFoto();toast(e&&e.code==='permission-denied'?'Belum diizinkan. Publish firestore.rules terbaru (ada aturan foto).':'Gagal menyimpan foto')}}
 function fotoDel(){
   const f=S.foto;if(!f)return;const k=f.kode;
   confirmBox('Hapus foto '+f.nama+'?',async()=>{
     try{const id=fid(k);await fdb.doc('foto/'+id).delete();await fdb.doc('fth/'+id).delete()}catch(_){}
     FOTO.full[k]=null;FOTO.th[k]=null;S.foto=null;
-    await saveRows('stock',rows('stock').map(x=>String(x.kode)===String(k)?{...x,foto:false}:x));toast('Foto dihapus')})}
+    await saveLoc(k,{foto:false});toast('Foto dihapus')})}
 
 
 /* ---------- BPPB ---------- */
@@ -612,14 +641,14 @@ function relDoc(nomor){const o=bppbBy(nomor);if(!o)return;
   confirmBox(`Release ${nomor}? Setelah dirilis, item tidak bisa diubah dan menunggu persetujuan admin.`,()=>{
     const u={rel:'Released',relAt:new Date().toISOString(),relBy:(USER&&USER.email)||''};
     saveRows('bppb',rows('bppb').map(x=>x.nomor===nomor?{...x,...u}:x));notifyBox({...o,...u})},'Release','Release dokumen')}
-const canAppr=()=>{if(!canWrite)return false;const l=String(C().approvers||'').toLowerCase().split(/[\s,;]+/).filter(Boolean);return ROLE==='admin'||!l.length||l.includes(lc(USER&&USER.email))};
+const canAppr=()=>{if(!can('appr'))return false;const l=String(C().approvers||'').toLowerCase().split(/[\s,;]+/).filter(Boolean);return ROLE==='admin'||!l.length||l.includes(lc(USER&&USER.email))};
 function apprDoc(nomor,val){if(!canAppr()){toast('Akun ini belum diberi hak approve (admin, atau email di Master Data)');return}
   saveRows('bppb',rows('bppb').map(x=>x.nomor===nomor?{...x,rel:val,apprAt:val==='Draft'?'':new Date().toISOString(),apprBy:val==='Draft'?'':((USER&&USER.email)||'')}:x));
   toast(val==='Approved'?'Disetujui':val==='Rejected'?'Ditolak, stok dikembalikan':'Dikembalikan ke draft')}
 function relCell(o){
   const b=(a,t,c='',r='')=>`<button class="btn sm ${c}" data-act="${a}" data-v="${esc(o.nomor)}"${r?` data-r="${r}"`:''}>${t}</button>`;
   const st=o.rel||'Draft',adm=canAppr();
-  return relPill(o)+`<div class="acts" style="margin-top:4px">${canWrite&&st==='Draft'?b('rel','Release','pri'):''}${st==='Released'?(adm?b('appr','Approve','pri','Approved')+b('appr','Reject','del','Rejected'):'<span style="font-size:12px;color:var(--muted)">Menunggu approval</span>'):''}${canWrite&&st==='Rejected'?b('rel','Release ulang'):''}${st!=='Draft'?b('notif','Notif'):''}${adm&&(st==='Approved'||st==='Rejected')?b('appr','Buka lagi','','Draft'):''}${o.apprBy&&(st==='Approved'||st==='Rejected')?`<span style="font-size:11.5px;color:var(--muted);width:100%">${esc(o.apprBy)} · ${fd((o.apprAt||'').slice(0,10))}</span>`:''}</div>`}
+  return relPill(o)+`<div class="acts" style="margin-top:4px">${can('txn')&&st==='Draft'?b('rel','Release','pri'):''}${st==='Released'?(adm?b('appr','Approve','pri','Approved')+b('appr','Reject','del','Rejected'):'<span style="font-size:12px;color:var(--muted)">Menunggu approval</span>'):''}${can('txn')&&st==='Rejected'?b('rel','Release ulang'):''}${st!=='Draft'?b('notif','Notif'):''}${adm&&(st==='Approved'||st==='Rejected')?b('appr','Buka lagi','','Draft'):''}${o.apprBy&&(st==='Approved'||st==='Rejected')?`<span style="font-size:11.5px;color:var(--muted);width:100%">${esc(o.apprBy)} · ${fd((o.apprAt||'').slice(0,10))}</span>`:''}</div>`}
 
 /* ---------- ekspor Excel ---------- */
 function gudangX(){
@@ -757,12 +786,12 @@ function vIncome(){
     .filter(o=>(!jf||o.ls.some(x=>(x.jenis||'INV')===jf))&&(!gf||o.ls.some(x=>gf==='belum'?!x.gr:!!x.gr))&&(!q||lc([o.d,...o.ls.map(x=>[x.kode,x.nama,(sb[String(x.kode)]||{}).nama,x.po,x.divisi,x.pr,x.gr].join(' '))].join(' ')).includes(q)))
     .sort((a,b)=>String(b.t).localeCompare(String(a.t)));
   const st=x=>(x.jenis||'INV')==='NON'?(x.taken?pill('Diambil','p-ok')+`<div style="font-size:12px;color:var(--muted)">${esc(x.sj||'')}</div>`:pill('Belum diambil · '+Math.max(0,x.tanggal?dayDiff(today(),x.tanggal):0)+' hari','p-warn')):pill('Masuk stok','p-ok');
-  return head('Barang Datang','Penerimaan per nomor DO. Inventory masuk stok, non inventory dipantau di halaman Non Inventory',xlBtn('xlgud')+W('addgr','+ Barang datang (DO)'))+`
+  return head('Barang Datang','Penerimaan per nomor DO. Inventory masuk stok, non inventory dipantau di halaman Non Inventory',xlBtn('xlgud')+W('addgr','+ Barang datang (DO)','txn'))+`
   <div class="bar">${searchBox('q','Cari DO, kode, nama, PO, divisi…')}${selBox('jn',JENIS,'Semua jenis')}${selBox('gf',[{v:'belum',l:'Belum GR'},{v:'sudah',l:'Sudah GR'}],'Semua status GR')}</div>
   <div class="card tw"><table><thead><tr><th>Kode</th><th>Nama barang</th><th>Jenis</th><th class="num">Qty</th><th>Sat.</th><th>No. GR</th><th>No. PO</th><th>Divisi PR</th><th>PR creator</th><th>Status</th></tr></thead><tbody>${
    groups.map(o=>{const f=o.ls[0],ni=o.ls.filter(x=>x.jenis==='NON').length;
-    return `<tr><td colspan="10" style="background:var(--line2)"><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><b class="mono">${esc(o.d||'(tanpa DO)')}</b><span>${fd(f.tanggal)}</span>${canWrite&&o.ls.some(x=>!x.gr)?`<span style="display:inline-flex;gap:6px;align-items:center;font-size:12.5px">GR semua baris <input class="grin" placeholder="No. GR" data-act-change="grdo" data-v="${esc(o.d)}" aria-label="No. GR untuk semua baris ${esc(o.d)}"></span>`:''}${f.penerima?`<span>Penerima: ${esc(f.penerima)}</span>`:''}<span style="color:var(--muted)">${o.ls.length} baris · ${o.ls.length-ni} inventory · ${ni} non inventory</span><span class="spacer"></span>${canWrite?`<button class="btn sm" data-act="editgr" data-v="${esc(o.d)}">Ubah</button><button class="btn sm del" data-act="delgr" data-v="${esc(o.d)}">Hapus</button>`:''}</div></td></tr>`+
-    o.ls.filter(x=>!gf||(gf==='belum'?!x.gr:!!x.gr)).map(x=>{const s=sb[String(x.kode)]||{};return `<tr><td class="mono">${esc(x.kode)}</td><td>${esc(x.nama||s.nama||'')}</td><td>${jenisPill(x.jenis||'INV')}</td><td class="num">${nf(x.qty)}</td><td>${esc(x.sat||s.satuan||'')}</td><td>${canWrite?`<input class="grin${x.gr?'':' empty'}" value="${esc(x.gr||'')}" placeholder="isi GR" data-act-change="grrow" data-v="${esc(x.id)}" aria-label="No. GR ${esc(x.nama||x.kode)}">`:x.gr?`<span class="mono">${esc(x.gr)}</span>`:pill('Belum GR','p-warn')}</td><td class="mono">${esc(x.po||'')}</td><td>${esc(x.divisi||'')}</td><td>${esc(x.pr||'')}</td><td>${st(x)}</td></tr>`}).join('')}).join('')||'<tr><td colspan="10" class="empty">Belum ada barang datang. Catat DO pertama dengan “+ Barang datang (DO)”.</td></tr>'}</tbody></table></div>`}
+    return `<tr><td colspan="10" style="background:var(--line2)"><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><b class="mono">${esc(o.d||'(tanpa DO)')}</b><span>${fd(f.tanggal)}</span>${can('txn')&&o.ls.some(x=>!x.gr)?`<span style="display:inline-flex;gap:6px;align-items:center;font-size:12.5px">GR semua baris <input class="grin" placeholder="No. GR" data-act-change="grdo" data-v="${esc(o.d)}" aria-label="No. GR untuk semua baris ${esc(o.d)}"></span>`:''}${f.penerima?`<span>Penerima: ${esc(f.penerima)}</span>`:''}<span style="color:var(--muted)">${o.ls.length} baris · ${o.ls.length-ni} inventory · ${ni} non inventory</span><span class="spacer"></span>${can('txn')?`<button class="btn sm" data-act="editgr" data-v="${esc(o.d)}">Ubah</button><button class="btn sm del" data-act="delgr" data-v="${esc(o.d)}">Hapus</button>`:''}</div></td></tr>`+
+    o.ls.filter(x=>!gf||(gf==='belum'?!x.gr:!!x.gr)).map(x=>{const s=sb[String(x.kode)]||{};return `<tr><td class="mono">${esc(x.kode)}</td><td>${esc(x.nama||s.nama||'')}</td><td>${jenisPill(x.jenis||'INV')}</td><td class="num">${nf(x.qty)}</td><td>${esc(x.sat||s.satuan||'')}</td><td>${can('txn')?`<input class="grin${x.gr?'':' empty'}" value="${esc(x.gr||'')}" placeholder="isi GR" data-act-change="grrow" data-v="${esc(x.id)}" aria-label="No. GR ${esc(x.nama||x.kode)}">`:x.gr?`<span class="mono">${esc(x.gr)}</span>`:pill('Belum GR','p-warn')}</td><td class="mono">${esc(x.po||'')}</td><td>${esc(x.divisi||'')}</td><td>${esc(x.pr||'')}</td><td>${st(x)}</td></tr>`}).join('')}).join('')||'<tr><td colspan="10" class="empty">Belum ada barang datang. Catat DO pertama dengan “+ Barang datang (DO)”.</td></tr>'}</tbody></table></div>`}
 
 function vNon(){
   const all=nonRows(),pend=all.filter(x=>!x.taken),st=fv('st','belum'),dv=fv('dv'),mn=+fv('age','0'),q=lc(fv('q'));
@@ -772,7 +801,7 @@ function vNon(){
   const kp=(at,l,v,s,col)=>`<div class="card kpi click" ${at} tabindex="0" role="button"><div class="l">${l}</div><div class="v"${col?` style="color:${col}"`:''}>${v}</div><div class="s">${s}</div></div>`;
   const old7=pend.filter(x=>x.hari>=7).length,maxH=pend.reduce((a,x)=>Math.max(a,x.hari),0);
   const pickDiv=dv?pend.filter(x=>x.divisi===dv):[];
-  return head('Non Inventory','Barang transit yang belum diambil user. Centang barang yang diambil lalu buat SJK',xlBtn('xlnon')+(dv&&pickDiv.length?`<button class="btn" data-act="followdiv">Follow up divisi ${esc(dv)} (${pickDiv.length})</button>`:'')+(canWrite?`<button class="btn pri" data-act="mksj"${nsel?'':' disabled'}>Buat SJK (${nsel})</button>`:''))+`
+  return head('Non Inventory','Barang transit yang belum diambil user. Centang barang yang diambil lalu buat SJK',xlBtn('xlnon')+(dv&&pickDiv.length?`<button class="btn" data-act="followdiv">Follow up divisi ${esc(dv)} (${pickDiv.length})</button>`:'')+(can('txn')?`<button class="btn pri" data-act="mksj"${nsel?'':' disabled'}>Buat SJK (${nsel})</button>`:''))+`
   <div class="kpis">
    ${kp('data-act="go" data-view="noninv" data-fk="st" data-fv="belum"','Belum diambil',pend.length,`terlama ${maxH} hari`,pend.length?'var(--warn)':'var(--ok)')}
    ${kp('data-act="go" data-view="noninv" data-fk="age" data-fv="7"','Lebih dari 7 hari',old7,'perlu follow up',old7?'var(--bad)':'var(--ok)')}
@@ -790,7 +819,7 @@ function vSJ(){
   if(!S.selSJ&&list.length)S.selSJ=list[0].nomor;
   const s=list.find(x=>x.nomor===S.selSJ),items=s?rows('income').filter(x=>x.sj===s.nomor):[],half=PP().cls==='half';
   const reg=`<div class="card tw noprint" style="margin-bottom:14px"><table><thead><tr><th>No. SJK</th><th>Tanggal</th><th>Tujuan</th><th>Diambil oleh</th><th>No. SJ eksternal</th><th class="num">Barang</th><th></th></tr></thead><tbody>${
-   list.map(x=>`<tr${x.nomor===S.selSJ?' style="background:var(--brand-soft)"':''}><td class="mono">${esc(x.nomor)}</td><td>${fd(x.tanggal)}</td><td>${esc(x.tujuan||'')}</td><td>${esc(x.diambil||'')}</td><td class="mono">${esc(x.ext||'')}</td><td class="num">${rows('income').filter(i=>i.sj===x.nomor).length}</td><td><div class="acts"><button class="btn sm" data-act="selsj" data-v="${esc(x.nomor)}">Lihat / cetak</button>${canWrite?`<button class="btn sm" data-act="editsj" data-v="${esc(x.nomor)}">Ubah</button><button class="btn sm del" data-act="delsj" data-v="${esc(x.nomor)}">Batalkan</button>`:''}</div></td></tr>`).join('')||'<tr><td colspan="7" class="empty">Belum ada SJK. Buat dari halaman Non Inventory dengan mencentang barang yang diambil.</td></tr>'}</tbody></table></div>`;
+   list.map(x=>`<tr${x.nomor===S.selSJ?' style="background:var(--brand-soft)"':''}><td class="mono">${esc(x.nomor)}</td><td>${fd(x.tanggal)}</td><td>${esc(x.tujuan||'')}</td><td>${esc(x.diambil||'')}</td><td class="mono">${esc(x.ext||'')}</td><td class="num">${rows('income').filter(i=>i.sj===x.nomor).length}</td><td><div class="acts"><button class="btn sm" data-act="selsj" data-v="${esc(x.nomor)}">Lihat / cetak</button>${can('txn')?`<button class="btn sm" data-act="editsj" data-v="${esc(x.nomor)}">Ubah</button><button class="btn sm del" data-act="delsj" data-v="${esc(x.nomor)}">Batalkan</button>`:''}</div></td></tr>`).join('')||'<tr><td colspan="7" class="empty">Belum ada SJK. Buat dari halaman Non Inventory dengan mencentang barang yang diambil.</td></tr>'}</tbody></table></div>`;
   let paper='';
   if(s){const n=Math.max(half?5:8,items.length);let tr='';
     for(let i=0;i<n;i++){const x=items[i];tr+=`<tr><td style="text-align:center">${i+1}</td><td>${x?esc(x.do||''):''}</td><td>${x?esc(x.kode):''}</td><td>${x?esc(x.nama||''):''}</td><td style="text-align:right">${x?nf(x.qty):''}</td><td>${x?esc(x.sat||''):''}</td><td>${x?esc(x.po||''):''}</td><td>${x?esc([x.divisi,x.pr].filter(Boolean).join(' / ')):''}</td></tr>`}
@@ -802,16 +831,16 @@ function vSJ(){
 function vBPPB(){
   const q=lc(fv('q')),fr=fv('rel');
   const r=[...rows('bppb')].sort((a,b)=>String(b.tanggal).localeCompare(String(a.tanggal))||(b.seq||0)-(a.seq||0)).filter(b=>(!fr||(b.rel||'Draft')===fr)&&(!q||lc([b.nomor,b.sjk,b.requestor,b.divisi,b.tujuan].join(' ')).includes(q)));
-  return head('Register SJK Inventory','Surat Jalan Keluar (SJK) untuk barang inventory, lengkap dengan approval',xlBtn('xlgud')+W('addbppb','+ SJK Inventory'))+`
+  return head('Register SJK Inventory','Surat Jalan Keluar (SJK) untuk barang inventory, lengkap dengan approval',xlBtn('xlgud')+W('addbppb','+ SJK Inventory','txn'))+`
   <div class="bar noprint">${searchBox('q','Cari nomor SJK, BPPB, pemohon, divisi…')}${selBox('rel',Object.entries(REL).map(([v,x])=>({v,l:x[0]})),'Semua status')}</div>
   <div class="card tw"><table><thead><tr><th>No. SJK</th><th>Ref. BPPB</th><th>Tanggal</th><th>Divisi</th><th>Pemohon</th><th>Tujuan</th><th>Diterima</th><th class="num">Item</th><th>Status</th><th></th></tr></thead><tbody>${
   r.map(b=>{const n=rows('det').filter(d=>d.bppb===b.nomor).length;return `<tr><td class="mono">${esc(b.sjk||'')}</td><td class="mono">${esc(b.nomor)}</td><td>${fd(b.tanggal)}</td><td>${esc(b.divisi||'')}</td><td>${esc(b.requestor||'')}</td><td>${esc(b.tujuan||'')}</td><td>${esc(b.diterima||'')}</td><td class="num">${n}</td><td>${relCell(b)}</td>
-  <td><div class="acts"><button class="btn sm" data-act="openprint" data-v="${esc(b.nomor)}">Item / cetak</button>${canWrite&&editable(b)?`<button class="btn sm" data-act="editbppb" data-v="${esc(b.nomor)}">Ubah</button>`:''}${canWrite&&(editable(b)||ROLE==='admin')?`<button class="btn sm del" data-act="delbppb" data-v="${esc(b.nomor)}">Hapus</button>`:''}</div></td></tr>`}).join('')||'<tr><td colspan="10" class="empty">Belum ada SJK Inventory.</td></tr>'}</tbody></table></div>`}
+  <td><div class="acts"><button class="btn sm" data-act="openprint" data-v="${esc(b.nomor)}">Item / cetak</button>${can('txn')&&editable(b)?`<button class="btn sm" data-act="editbppb" data-v="${esc(b.nomor)}">Ubah</button>`:''}${can('txn')&&(editable(b)||ROLE==='admin')?`<button class="btn sm del" data-act="delbppb" data-v="${esc(b.nomor)}">Hapus</button>`:''}</div></td></tr>`}).join('')||'<tr><td colspan="10" class="empty">Belum ada SJK Inventory.</td></tr>'}</tbody></table></div>`}
 
 function vPrint(){
   const l=[...rows('bppb')].reverse().map(b=>({v:b.nomor,l:b.nomor+' · '+(b.divisi||'')}));
   if(!S.selBPPB&&l.length)S.selBPPB=l[0].v;
-  const b=bppbBy(S.selBPPB),ed=b&&canWrite&&editable(b);
+  const b=bppbBy(S.selBPPB),ed=b&&can('txn')&&editable(b);
   const bar=`<div class="bar noprint"><select id="s_selBPPB" data-bind="selBPPB" aria-label="Pilih BPPB">${opt(l,S.selBPPB||'')}</select>${ed?`<button class="btn" data-act="additem" data-v="${esc(b.nomor)}">+ Barang</button>`:''}${b&&b.rel==='Released'&&canAppr()?`<button class="btn pri" data-act="appr" data-v="${esc(b.nomor)}" data-r="Approved">Approve</button><button class="btn del" data-act="appr" data-v="${esc(b.nomor)}" data-r="Rejected">Reject</button>`:''}${b?printBtn().replace('dl%','dlbppb'):''}</div>`;
   if(!b)return head('Cetak BPPB','Lembar permintaan barang untuk gudang')+bar+'<div class="card empty">Belum ada SJK Inventory. Buat dulu di Register SJK Inventory.</div>';
   const st=stockCalc(),items=rows('det').map((d,i)=>({...d,i})).filter(d=>d.bppb===b.nomor),half=PP().cls==='half';
@@ -835,7 +864,7 @@ function stockDetail(s){
   const body=ev.map(e=>{if(!e.rj)sal+=e.m-e.k;
     return `<tr${e.rj?' style="opacity:.55;text-decoration:line-through"':''}><td>${fd(e.t)}</td><td>${e.j==='Datang'?pill('Datang','p-ok'):pill('Keluar','p-info')}</td><td class="mono">${esc(e.doc)}</td><td>${esc(e.ket)}${e.st?` <span style="color:var(--muted)">· ${esc(e.st)}</span>`:''}</td><td class="num">${e.m?nf(e.m):''}</td><td class="num">${e.k?nf(e.k):''}</td><td class="num"><b>${nf(sal)}</b></td></tr>`}).join('');
   const info=[['Kode Yonyou',s.yon],['Kode Accurate',s.acc],['Group',s.grup],['Kegunaan',s.guna],['Lokasi',[s.store,s.bin].filter(Boolean).join(' / ')],['Min / Max',(s.min===''||s.min==null?'-':nf(s.min))+' / '+(s.max===''||s.max==null?'-':nf(s.max))]].filter(x=>x[1]);
-  return `<tr class="dtl"><td colspan="14"><div class="hd">${s.foto?thImg(s.kode,'zoom'):(canWrite?`<button class="th ph" data-act="foto" data-v="${esc(s.kode)}" title="Tambah foto" style="width:72px;height:72px">＋<br><span style="font-size:10px">Foto</span></button>`:'')}
+  return `<tr class="dtl"><td colspan="14"><div class="hd">${s.foto?thImg(s.kode,'zoom'):(can('foto')?`<button class="th ph" data-act="foto" data-v="${esc(s.kode)}" title="Tambah foto" style="width:72px;height:72px">＋<br><span style="font-size:10px">Foto</span></button>`:'')}
    <div style="display:flex;gap:6px 18px;flex-wrap:wrap;font-size:12.5px">${info.map(x=>`<span><span style="color:var(--muted)">${x[0]}:</span> <b>${esc(x[1])}</b></span>`).join('')}</div></div>
    <div class="tw" style="max-height:340px"><table><thead><tr><th>Tanggal</th><th>Jenis</th><th>Dokumen</th><th>Keterangan</th><th class="num">Masuk</th><th class="num">Keluar</th><th class="num">Saldo</th></tr></thead><tbody>
    <tr><td colspan="4"><b>Stok awal</b></td><td class="num">${nf(s.awal)}</td><td class="num"></td><td class="num"><b>${nf(s.awal)}</b></td></tr>${body}
@@ -845,24 +874,24 @@ function vStock(){
   const all=stockCalc(),kats=uniq(all.map(s=>s.kategori));
   const r=all.filter(s=>(!fs||s.st===fs)&&(!fk||s.kategori===fk)&&(!q||lc([s.kode,s.yon,s.acc,s.nama,s.bin,s.grup,s.guna].join(' ')).includes(q)));
   const c={AMAN:0,'REORDER / MENIPIS':0,'HABIS (0)':0,MINUS:0};all.forEach(s=>c[s.st]++);
-  const dupN=dupStock().length,seed=(canWrite&&window.STOK_AWAL&&window.STOK_AWAL.length&&!rows('stock').length?`<button class="btn" data-act="stokawal">Muat stok awal (${window.STOK_AWAL.length} baris)</button>`:'')+(canWrite&&dupN?`<button class="btn del" data-act="dedupstock">Bersihkan ${dupN} baris dobel</button>`:'');
-  return head('Stok Material',`${r.length} dari ${all.length} item · stok akhir = stok awal + datang − keluar (SJK) · klik ▸ untuk detail transaksi`,xlBtn('xlgud')+seed+W('addstock','+ Barang'))+`
+  const dupN=dupStock().length,seed=(can('stock')&&window.STOK_AWAL&&window.STOK_AWAL.length&&!rows('stock').length?`<button class="btn" data-act="stokawal">Muat stok awal (${window.STOK_AWAL.length} baris)</button>`:'')+(can('stock')&&dupN?`<button class="btn del" data-act="dedupstock">Bersihkan ${dupN} baris dobel</button>`:'');
+  return head('Stok Material',`${r.length} dari ${all.length} item · stok akhir = stok awal + datang − keluar (SJK) · klik ▸ untuk detail transaksi`,xlBtn('xlgud')+seed+W('addstock','+ Barang','stock'))+`
   <div class="bar">${searchBox('q','Cari kode, nama, bin, group…')}${selBox('stat',Object.keys(c).map(k=>({v:k,l:k+' ('+c[k]+')'})),'Semua status')}${selBox('kat',kats,'Semua kategori')}</div>
   <div class="card tw" style="max-height:72vh"><table><thead><tr><th></th><th>Foto</th><th>Kode</th><th>Nama barang</th><th>Kategori</th><th>Lokasi</th><th>Sat.</th><th class="num">Awal</th><th class="num">Datang</th><th class="num">Keluar</th><th class="num">Akhir</th><th class="num">Min</th><th>Status</th><th></th></tr></thead><tbody>${
-   r.map(s=>{const open=!!S.exp[s.kode];return `<tr><td><button class="btn sm" data-act="exp" data-v="${esc(s.kode)}" aria-expanded="${open}" aria-label="Detail transaksi ${esc(s.nama)}">${open?'▾':'▸'}</button></td><td>${s.foto?thImg(s.kode,'zoom'):(canWrite?`<button class="th ph" data-act="foto" data-v="${esc(s.kode)}" title="Tambah foto" aria-label="Tambah foto">＋</button>`:'')}</td><td class="mono">${esc(s.kode)}</td><td>${esc(s.nama)}<div style="font-size:12px;color:var(--muted)">${esc([s.grup,s.guna].filter(Boolean).join(' · '))}</div></td><td>${esc(s.kategori||'')}</td><td class="mono">${esc([s.store,s.bin].filter(Boolean).join(' / '))}</td><td>${esc(s.satuan||'')}</td><td class="num">${nf(s.awal)}</td><td class="num">${nf(s.masuk)}</td><td class="num">${nf(s.keluar)}</td><td class="num"><b>${nf(s.akhir)}</b></td><td class="num">${s.min===''||s.min==null?'':nf(s.min)}</td><td>${stPill(s.st)}</td><td>${canWrite?`<div class="acts"><button class="btn sm" data-act="editstock" data-v="${esc(s.kode)}">Ubah</button><button class="btn sm" data-act="foto" data-v="${esc(s.kode)}">Foto</button></div>`:''}</td></tr>${open?stockDetail(s):''}`}).join('')||'<tr><td colspan="14" class="empty">Tidak ada barang yang cocok. Admin bisa memuat stok awal dengan tombol di kanan atas.</td></tr>'}</tbody></table></div>`}
+   r.map(s=>{const open=!!S.exp[s.kode];return `<tr><td><button class="btn sm" data-act="exp" data-v="${esc(s.kode)}" aria-expanded="${open}" aria-label="Detail transaksi ${esc(s.nama)}">${open?'▾':'▸'}</button></td><td>${s.foto?thImg(s.kode,'zoom'):(can('foto')?`<button class="th ph" data-act="foto" data-v="${esc(s.kode)}" title="Tambah foto" aria-label="Tambah foto">＋</button>`:'')}</td><td class="mono">${esc(s.kode)}</td><td>${esc(s.nama)}<div style="font-size:12px;color:var(--muted)">${esc([s.grup,s.guna].filter(Boolean).join(' · '))}</div></td><td>${esc(s.kategori||'')}</td><td class="mono">${esc([s.store,s.bin].filter(Boolean).join(' / '))}</td><td>${esc(s.satuan||'')}</td><td class="num">${nf(s.awal)}</td><td class="num">${nf(s.masuk)}</td><td class="num">${nf(s.keluar)}</td><td class="num"><b>${nf(s.akhir)}</b></td><td class="num">${s.min===''||s.min==null?'':nf(s.min)}</td><td>${stPill(s.st)}</td><td><div class="acts">${can('stock')||can('loc')?`<button class="btn sm" data-act="editstock" data-v="${esc(s.kode)}">Ubah</button>`:''}${can('foto')?`<button class="btn sm" data-act="foto" data-v="${esc(s.kode)}">Foto</button>`:''}</div></td></tr>${open?stockDetail(s):''}`}).join('')||'<tr><td colspan="14" class="empty">Tidak ada barang yang cocok. Admin bisa memuat stok awal dengan tombol di kanan atas.</td></tr>'}</tbody></table></div>`}
 
-const cfgIn=(k,l,ph)=>`<div class="fld"><label for="cf_${k}">${l}</label><input id="cf_${k}" value="${esc(C()[k]||'')}" placeholder="${esc(ph)}" data-act-change="cfg" data-v="${k}" autocomplete="off" ${canWrite?'':'disabled'}></div>`;
+const cfgIn=(k,l,ph)=>`<div class="fld"><label for="cf_${k}">${l}</label><input id="cf_${k}" value="${esc(C()[k]||'')}" placeholder="${esc(ph)}" data-act-change="cfg" data-v="${k}" autocomplete="off" ${can('master')?'':'disabled'}></div>`;
 function vMaster(){
   const m=M(),dl=divList(),pr=prList();
   const cell='style="width:100%;min-width:120px;border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:5px 8px"';
-  const dis=canWrite?'':'disabled';
+  const dis=can('master')?'':'disabled';
   const inp=(id,v,act,w)=>`<input id="${id}" value="${esc(v)}" data-act-change="${act}" style="${w};border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:6px 8px" ${dis}>`;
   return head('Master Data','Divisi, kontak untuk follow up, identitas dokumen, dan notifikasi')+`
   <div class="card" style="margin-bottom:12px"><div class="in" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><label for="co">Nama perusahaan (kop dokumen)</label>${inp('co',m.company||'','company','width:260px')}<label for="gd">Nama gudang</label>${inp('gd',m.gudang0||'','gudang0','width:160px')}</div></div>
   <div class="cols">
-  <div class="card"><h2>Divisi dan manager (kontak follow up)</h2><div class="tw"><table><thead><tr><th>Divisi</th><th>Manager divisi</th><th>No. WhatsApp</th><th></th></tr></thead><tbody>${dl.map((d,i)=>`<tr><td>${esc(d.nama)}</td><td><input ${cell} value="${esc(d.manager||'')}" data-act-change="divf" data-v="${i}" data-f="manager" ${dis} aria-label="Manager ${esc(d.nama)}"></td><td><input ${cell} value="${esc(d.wa||'')}" data-act-change="divf" data-v="${i}" data-f="wa" placeholder="08xxxxxxxxxx" ${dis} aria-label="WhatsApp ${esc(d.nama)}"></td><td>${canWrite?`<button class="btn sm del" data-act="mdel" data-k="divisi" data-v="${i}">Hapus</button>`:''}</td></tr>`).join('')}</tbody></table></div>${canWrite?`<div class="addrow" style="padding:0 14px 12px"><input id="dv_n" placeholder="Divisi" aria-label="Divisi"><input id="dv_m" placeholder="Manager" aria-label="Manager"><input id="dv_w" placeholder="No. WhatsApp" aria-label="WhatsApp"><button class="btn" data-act="adddiv">Tambah</button></div>`:''}</div>
-  <div class="card"><h2>PR creator (pembuat PR)</h2><div class="tw"><table><thead><tr><th>Nama</th><th>Divisi</th><th>No. WhatsApp</th><th></th></tr></thead><tbody>${pr.map((p,i)=>`<tr><td>${esc(p.nama)}</td><td><select ${cell} data-act-change="prf" data-v="${i}" data-f="divisi" ${dis} aria-label="Divisi ${esc(p.nama)}">${opt(divNames(),p.divisi||'','Divisi')}</select></td><td><input ${cell} value="${esc(p.wa||'')}" data-act-change="prf" data-v="${i}" data-f="wa" placeholder="08xxxxxxxxxx" ${dis} aria-label="WhatsApp ${esc(p.nama)}"></td><td>${canWrite?`<button class="btn sm del" data-act="mdel" data-k="pr" data-v="${i}">Hapus</button>`:''}</td></tr>`).join('')||'<tr><td colspan="4" class="empty">Belum ada PR creator.</td></tr>'}</tbody></table></div>${canWrite?`<div class="addrow" style="padding:0 14px 12px"><input id="pr_n" placeholder="Nama" aria-label="Nama"><select id="pr_d" aria-label="Divisi" style="flex:1;border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:5px 8px">${opt(divNames(),'','Divisi')}</select><input id="pr_w" placeholder="No. WhatsApp" aria-label="WhatsApp"><button class="btn" data-act="addpr">Tambah</button></div>`:''}</div>
-  <div class="card"><h2>Petugas gudang</h2><div class="in"><div class="chips">${(m.gudang||[]).map((x,i)=>`<span class="chip">${esc(x)}${canWrite?`<button aria-label="Hapus ${esc(x)}" data-act="mdel" data-k="gudang" data-v="${i}">×</button>`:''}</span>`).join('')||'<span style="color:var(--muted)">Kosong</span>'}</div>${canWrite?`<div class="addrow"><input id="ma_gudang" placeholder="Tambah…" data-enter="madd" data-k="gudang" aria-label="Tambah petugas gudang"><button class="btn" data-act="madd" data-k="gudang">Tambah</button></div>`:''}</div></div>
+  <div class="card"><h2>Divisi dan manager (kontak follow up)</h2><div class="tw"><table><thead><tr><th>Divisi</th><th>Manager divisi</th><th>No. WhatsApp</th><th></th></tr></thead><tbody>${dl.map((d,i)=>`<tr><td>${esc(d.nama)}</td><td><input ${cell} value="${esc(d.manager||'')}" data-act-change="divf" data-v="${i}" data-f="manager" ${dis} aria-label="Manager ${esc(d.nama)}"></td><td><input ${cell} value="${esc(d.wa||'')}" data-act-change="divf" data-v="${i}" data-f="wa" placeholder="08xxxxxxxxxx" ${dis} aria-label="WhatsApp ${esc(d.nama)}"></td><td>${can('master')?`<button class="btn sm del" data-act="mdel" data-k="divisi" data-v="${i}">Hapus</button>`:''}</td></tr>`).join('')}</tbody></table></div>${can('master')?`<div class="addrow" style="padding:0 14px 12px"><input id="dv_n" placeholder="Divisi" aria-label="Divisi"><input id="dv_m" placeholder="Manager" aria-label="Manager"><input id="dv_w" placeholder="No. WhatsApp" aria-label="WhatsApp"><button class="btn" data-act="adddiv">Tambah</button></div>`:''}</div>
+  <div class="card"><h2>PR creator (pembuat PR)</h2><div class="tw"><table><thead><tr><th>Nama</th><th>Divisi</th><th>No. WhatsApp</th><th></th></tr></thead><tbody>${pr.map((p,i)=>`<tr><td>${esc(p.nama)}</td><td><select ${cell} data-act-change="prf" data-v="${i}" data-f="divisi" ${dis} aria-label="Divisi ${esc(p.nama)}">${opt(divNames(),p.divisi||'','Divisi')}</select></td><td><input ${cell} value="${esc(p.wa||'')}" data-act-change="prf" data-v="${i}" data-f="wa" placeholder="08xxxxxxxxxx" ${dis} aria-label="WhatsApp ${esc(p.nama)}"></td><td>${can('master')?`<button class="btn sm del" data-act="mdel" data-k="pr" data-v="${i}">Hapus</button>`:''}</td></tr>`).join('')||'<tr><td colspan="4" class="empty">Belum ada PR creator.</td></tr>'}</tbody></table></div>${can('master')?`<div class="addrow" style="padding:0 14px 12px"><input id="pr_n" placeholder="Nama" aria-label="Nama"><select id="pr_d" aria-label="Divisi" style="flex:1;border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:5px 8px">${opt(divNames(),'','Divisi')}</select><input id="pr_w" placeholder="No. WhatsApp" aria-label="WhatsApp"><button class="btn" data-act="addpr">Tambah</button></div>`:''}</div>
+  <div class="card"><h2>Petugas gudang</h2><div class="in"><div class="chips">${(m.gudang||[]).map((x,i)=>`<span class="chip">${esc(x)}${can('master')?`<button aria-label="Hapus ${esc(x)}" data-act="mdel" data-k="gudang" data-v="${i}">×</button>`:''}</span>`).join('')||'<span style="color:var(--muted)">Kosong</span>'}</div>${can('master')?`<div class="addrow"><input id="ma_gudang" placeholder="Tambah…" data-enter="madd" data-k="gudang" aria-label="Tambah petugas gudang"><button class="btn" data-act="madd" data-k="gudang">Tambah</button></div>`:''}</div></div>
   <div class="card"><h2>Notifikasi BPPB (WhatsApp)</h2><div class="in"><div class="grid2">${cfgIn('waBPPB','WhatsApp tujuan untuk BPPB','08xxxxxxxxxx (kosong = pilih kontak atau grup saat kirim)')}${cfgIn('appUrl','Alamat aplikasi yang dicantumkan di pesan','https://username.github.io/nama-repo/')}${cfgIn('approvers','Batasi approve ke email tertentu (pisahkan koma; kosong = semua akun editor boleh)','manager@perusahaan.com, kepala.gudang@perusahaan.com')}</div></div></div>
   </div>`}
 const VF={dashg:vDashG,income:vIncome,noninv:vNon,sjk:vSJ,bppb:vBPPB,print:vPrint,stock:vStock,master:vMaster};
@@ -878,9 +907,9 @@ function render(){
   if(AUTH!=='ok'){nav.hidden=true;document.getElementById('main').innerHTML=vAuth();return}
   nav.hidden=false;
   const nb=nonRows().filter(x=>!x.taken).length;
-  nav.innerHTML=`<div class="brand">Gudang · SJK</div><div class="brandsub">Warehouse Management System Sermayam</div>`+VIEWS.map(([k,l,grp])=>{let h='';if(grp!==g){g=grp;h=`<div class="grp">${grp}</div>`}return h+`<button data-nav="${k}"${S.view===k?' aria-current="page"':''}>${l}${k==='noninv'&&nb?` <span class="pill p-warn" style="margin-left:auto">${nb}</span>`:''}</button>`}).join('')+`<div class="grp">Akun</div><div style="padding:2px 10px;font-size:12px;opacity:.8;word-break:break-all">${esc(USER&&USER.email||'')}<br>peran: ${esc(ROLE||'')}</div><button data-act="logout">Keluar</button>`;
+  nav.innerHTML=`<div class="brand">Gudang · Sermayam</div><div class="brandsub">Warehouse Management System Sermayam</div>`+VIEWS.map(([k,l,grp])=>{let h='';if(grp!==g){g=grp;h=`<div class="grp">${grp}</div>`}return h+`<button data-nav="${k}"${S.view===k?' aria-current="page"':''}>${l}${k==='noninv'&&nb?` <span class="pill p-warn" style="margin-left:auto">${nb}</span>`:''}</button>`}).join('')+`<div class="grp">Akun</div><div style="padding:2px 10px;font-size:12px;opacity:.8;word-break:break-all">${esc(USER&&USER.email||'')}<br>peran: ${esc(ROLE_NAME[ROLE]||ROLE||'-')}</div><button data-act="pw">Ganti kata sandi</button><button data-act="logout">Keluar</button>`;
   const pending=NAMES.filter(n=>!ready[n]);
-  const note=pending.length?`<div class="banner" role="status">${esc(loadNote)}</div>`:(!canWrite?'<div class="banner" role="status">Akun Anda hanya bisa melihat data. Minta admin mengubah peran menjadi editor.</div>':'');
+  const note=pending.length?`<div class="banner" role="status">${esc(loadNote)}</div>`:(!canWrite?'<div class="banner" role="status">Akun Anda hanya bisa melihat data. Minta admin mengubah peran Anda jika perlu mengubah data.</div>':'');
   const empty=!pending.length&&!rows('stock').length?'<div class="banner" role="status">Database masih kosong. Buka Stok Material lalu klik “Muat stok awal”.</div>':'';
   document.getElementById('main').innerHTML=note+empty+VF[S.view]();
   hydrate(document.getElementById('main'));
@@ -915,7 +944,7 @@ document.addEventListener('click',e=>{
    addbppb:addBPPB,editbppb:()=>editBPPB(v),delbppb:()=>delBPPB(v),openprint:()=>{S.selBPPB=v;S.view='print';render()},
    additem:()=>addItem(v),delitem:()=>saveRows('det',rows('det').filter((_,i)=>i!==+v)),
    rel:()=>relDoc(v),appr:()=>apprDoc(v,b.dataset.r),notif:()=>{const o=bppbBy(v);if(o)notifyBox(o)},
-   logout:()=>fauth&&fauth.signOut(),dlbppb:()=>download('SJK '+S.selBPPB),
+   logout:()=>fauth&&fauth.signOut(),pw:()=>openPw(),dlbppb:()=>download('SJK '+S.selBPPB),
    madd:()=>mAdd(b.dataset.k),
    mdel:()=>{const k=b.dataset.k,m=normM();m[k].splice(+v,1);save('master',m)},
    adddiv:()=>{const n=document.getElementById('dv_n').value.trim();if(!n)return;const m=normM();if(m.divisi.some(d=>lc(d.nama)===lc(n))){toast('Divisi sudah ada');return}
@@ -977,7 +1006,7 @@ render();
     USER=u;
     try{const d=await fdb.doc('users/'+u.uid).get();ROLE=d.exists?d.data().role:null}catch(_){ROLE=null}
     if(!ROLE){AUTH='pending';render();return}
-    canWrite=ROLE==='admin'||ROLE==='editor';AUTH='ok';render();
+    canWrite=!!(ROLE_PERM[ROLE]&&ROLE_PERM[ROLE].length);AUTH='ok';render();
     const timer=setTimeout(()=>{loadNote='Data belum bisa dijangkau. Layar ini mungkin belum terbaru.';render()},10000);
     NAMES.forEach(n=>unsubs.push(fdb.doc('tbl/'+n).onSnapshot(sn=>{
       T[n]=sn.exists?sn.data():(n==='master'?undefined:n==='cfg'?{}:{rows:[]});ready[n]=true;

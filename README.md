@@ -44,11 +44,15 @@ Stok akhir = stok awal + barang datang (inventory) − barang keluar (BPPB). BPP
 2. **Build > Authentication > Sign-in method > Email/Password > Enable**.
 3. **Firestore Database > Rules**: ganti seluruh isi dengan `firestore.rules`, lalu **Publish**.
 
-| Peran | Lihat | Ubah data | Setujui BPPB |
-|---|---|---|---|
-| viewer | ya | tidak | tidak |
-| editor | ya | ya | tidak |
-| admin | ya | ya | ya |
+| Peran | Lihat | Stok Material & Master | Barang datang & SJK | Foto & lokasi bin | Setujui BPPB | Ganti password sendiri |
+|---|---|---|---|---|---|---|
+| admin | ya | ya | ya | ya | ya | ya |
+| editor | ya | ya | ya | ya | ya | ya |
+| fotobin | ya | tidak | tidak | ya (foto dan bin saja) | tidak | ya |
+| transaksi | ya | tidak | ya (barang masuk dan SJK) | tidak | tidak | ya |
+| viewer | ya | tidak | tidak | tidak | tidak | ya |
+
+Peran diisi di Firestore, koleksi `users`, field `role`. Nilai yang dikenali: `admin`, `editor`, `fotobin`, `transaksi`, `viewer`. Akun yang tidak punya dokumen di `users` tidak bisa masuk. Aturan di `firestore.rules` memegang batas akses data. Batas di layar (tombol yang disembunyikan) menyesuaikan peran, tetapi keamanannya tetap ditentukan oleh rules.
 
 ## 2. Admin pertama
 1. **Authentication > Users > Add user**, salin **User UID**.
@@ -90,3 +94,9 @@ Lalu isi **Master Data**: divisi dan manager (beserta WhatsApp), PR creator, pet
 ## 11 Des
 - Tombol "Muat stok awal" disembunyikan (hanya muncul jika Stok Material kosong) karena klik berulang menggandakan stok.
 - Tombol merah "Bersihkan N baris dobel" muncul otomatis di Stok Material bila ada baris dobel (nama, store, bin sama; belum ada transaksi). Baris asli dipertahankan.
+
+## Pembaruan peran & lokasi bin
+- Peran **fotobin**: hanya bisa mengunggah foto dan mengubah Store/Bin di Stok Material. Stok, kode, dan min stok tidak bisa diubah. Lokasi bin disimpan di koleksi `tbl/loc` dan digabung saat ditampilkan.
+- Peran **transaksi**: bisa menambah dan mengubah Barang Datang, Non Inventory, dan SJK Inventory. Tidak bisa mengubah Stok Material atau Master Data. Barang baru yang kodenya belum ada di Stok Material harus ditambahkan admin atau editor dulu.
+- **Ganti kata sandi**: tombol di menu Akun. Masukkan kata sandi lama, lalu kata sandi baru.
+- **Publish ulang `firestore.rules`** agar peran baru berlaku.
