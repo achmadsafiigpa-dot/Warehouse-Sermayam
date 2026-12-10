@@ -340,6 +340,12 @@ function stokAwalRows(){
     out.push({kode:k,yon:x.c||'',acc:x.a||'',nama:x.n,satuan:x.u||'PCS',kategori:x.k||'',grup:x.g||'',guna:x.f||'',store:x.s||'',bin:x.b||'',
       awal:+x.o||0,min:x.m===''||x.m==null?'':+x.m,max:''})});
   return out}
+/* baris dobel akibat 'Muat stok awal' diklik lebih dari sekali: nama+store+bin sama dengan baris sebelumnya dan belum punya transaksi */
+function dupStock(){const used=new Set([...rows('income').map(x=>String(x.kode)),...rows('det').map(x=>String(x.item))]),seen=new Set(),out=[];
+  rows('stock').forEach(x=>{const k=[x.nama,x.store,x.bin].map(v=>String(v||'').trim().toLowerCase()).join('|');
+    if(seen.has(k)&&!used.has(String(x.kode)))out.push(String(x.kode));else seen.add(k)});return out}
+function dedupStock(){const d=new Set(dupStock());if(!d.size){toast('Tidak ada baris dobel');return}
+  confirmBox(`Hapus ${d.size} baris dobel di Stok Material? Baris pertama (yang asli) dipertahankan, begitu juga semua baris yang sudah punya transaksi.`,()=>{saveRows('stock',rows('stock').filter(x=>!d.has(String(x.kode))));toast(d.size+' baris dobel dihapus')},'Hapus dobel','Bersihkan stok')}
 function loadStokAwal(){const add=stokAwalRows();
   if(!add.length){toast('Tidak ada barang baru dari stok-awal.js');return}
   confirmBox(`Tambahkan ${add.length} barang dari stok-awal.js ke Stok Material? Barang dengan kode yang sudah ada tidak ditimpa.`,()=>saveRows('stock',[...rows('stock'),...add]),'Tambahkan','Muat stok awal')}
@@ -839,7 +845,7 @@ function vStock(){
   const all=stockCalc(),kats=uniq(all.map(s=>s.kategori));
   const r=all.filter(s=>(!fs||s.st===fs)&&(!fk||s.kategori===fk)&&(!q||lc([s.kode,s.yon,s.acc,s.nama,s.bin,s.grup,s.guna].join(' ')).includes(q)));
   const c={AMAN:0,'REORDER / MENIPIS':0,'HABIS (0)':0,MINUS:0};all.forEach(s=>c[s.st]++);
-  const seed=canWrite&&window.STOK_AWAL&&window.STOK_AWAL.length?`<button class="btn" data-act="stokawal">Muat stok awal (${window.STOK_AWAL.length} baris)</button>`:'';
+  const dupN=dupStock().length,seed=(canWrite&&window.STOK_AWAL&&window.STOK_AWAL.length&&!rows('stock').length?`<button class="btn" data-act="stokawal">Muat stok awal (${window.STOK_AWAL.length} baris)</button>`:'')+(canWrite&&dupN?`<button class="btn del" data-act="dedupstock">Bersihkan ${dupN} baris dobel</button>`:'');
   return head('Stok Material',`${r.length} dari ${all.length} item · stok akhir = stok awal + datang − keluar (SJK) · klik ▸ untuk detail transaksi`,xlBtn('xlgud')+seed+W('addstock','+ Barang'))+`
   <div class="bar">${searchBox('q','Cari kode, nama, bin, group…')}${selBox('stat',Object.keys(c).map(k=>({v:k,l:k+' ('+c[k]+')'})),'Semua status')}${selBox('kat',kats,'Semua kategori')}</div>
   <div class="card tw" style="max-height:72vh"><table><thead><tr><th></th><th>Foto</th><th>Kode</th><th>Nama barang</th><th>Kategori</th><th>Lokasi</th><th>Sat.</th><th class="num">Awal</th><th class="num">Datang</th><th class="num">Keluar</th><th class="num">Akhir</th><th class="num">Min</th><th>Status</th><th></th></tr></thead><tbody>${
@@ -896,7 +902,7 @@ document.addEventListener('click',e=>{
    xlorder:()=>xl('barang-perlu-order-'+today(),[['Perlu Order',needOrder().map(s=>({'Kode':s.kode,'Nama barang':s.nama,'Kategori':s.kategori||'','Satuan':s.satuan||'','Stok sekarang':s.akhir,'Min':s.min,'Max':s.max,'Saran order':s.saran,'Status':s.st}))]]),
    xldet:()=>{const d=S.det;if(d)xl(d.title.replace(/[\/\\:*?"<>|]/g,'-').slice(0,60)+'-'+today(),[[d.title.slice(0,31).replace(/[\/\\:*?\[\]]/g,'-'),d.data.map(r=>Object.fromEntries(d.cols.map(c=>[c[1],r[c[0]]])))]])},
    xlgud:()=>xl('transaksi-gudang-'+today(),gudangX()),xlnon:()=>xl('non-inventory-'+today(),[['Non Inventory',nonX(false)]]),print:doPrint,
-   addstock:addStock,editstock:()=>editStock(v),stokawal:loadStokAwal,
+   addstock:addStock,editstock:()=>editStock(v),stokawal:loadStokAwal,dedupstock:dedupStock,
    exp:()=>{S.exp[v]=!S.exp[v];render()},foto:()=>openFoto(v),zoom:()=>zoomItem(v),zclose:closeZoom,
    zoomsrc:()=>{if(b.src)openZoom(b.src,S.foto?S.foto.nama:'')},fotosave:fotoSave,fotodel:fotoDel,
    addgr:()=>openGR(),editgr:()=>openGR(v),delgr:()=>delGR(v),

@@ -86,3 +86,7 @@ Lalu isi **Master Data**: divisi dan manager (beserta WhatsApp), PR creator, pet
 - Tombol Approve/Reject: semua akun editor bisa approve; batasi lewat Master Data > "Batasi approve ke email tertentu" bila perlu. Juga ada di halaman Cetak.
 - Barang Datang: kolom No. GR bisa diisi langsung per baris atau sekaligus per DO; filter Belum GR.
 - Dashboard: tabel "Material belum di-GR".
+
+## 11 Des
+- Tombol "Muat stok awal" disembunyikan (hanya muncul jika Stok Material kosong) karena klik berulang menggandakan stok.
+- Tombol merah "Bersihkan N baris dobel" muncul otomatis di Stok Material bila ada baris dobel (nama, store, bin sama; belum ada transaksi). Baris asli dipertahankan.
