@@ -80,3 +80,9 @@ Lalu isi **Master Data**: divisi dan manager (beserta WhatsApp), PR creator, pet
 - **Approve BPPB**: tombol Approve/Reject untuk admin dan email yang diisi di Master Data > "Email yang boleh Approve BPPB".
 - **Barang Datang**: paste dari Excel beberapa kolom (kode, nama, satuan, jenis, qty, PO, divisi, PR) mulai dari sel yang dipilih.
 - **Dashboard**: kartu stok, transit, tren 30 hari, komposisi stok per kategori, saran pengelolaan, aksi cepat.
+
+## Pembaruan 10 Des
+- Register BPPB dan Cetak BPPB menjadi **Register/Cetak SJK Inventory** dengan format sama seperti SJK non inventory (nomor SJK, Admin Warehouse, Menyerahkan, Mengetahui, Sopir, Diterima). Nomor BPPB tetap tersimpan sebagai Ref. BPPB.
+- Tombol Approve/Reject: semua akun editor bisa approve; batasi lewat Master Data > "Batasi approve ke email tertentu" bila perlu. Juga ada di halaman Cetak.
+- Barang Datang: kolom No. GR bisa diisi langsung per baris atau sekaligus per DO; filter Belum GR.
+- Dashboard: tabel "Material belum di-GR".
