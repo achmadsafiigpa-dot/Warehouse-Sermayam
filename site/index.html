@@ -378,6 +378,62 @@ function loadStokAwal(){const add=stokAwalRows();
   if(!add.length){toast('Tidak ada barang baru dari stok-awal.js');return}
   confirmBox(`Tambahkan ${add.length} barang dari stok-awal.js ke Stok Material? Barang dengan kode yang sudah ada tidak ditimpa.`,()=>saveRows('stock',[...rows('stock'),...add]),'Tambahkan','Muat stok awal')}
 
+/* ---------- impor stok SO dari Excel (stok awal = hasil SO, transaksi dihitung setelahnya) ---------- */
+const soNorm=s=>String(s??'').replace(/\s+/g,' ').trim().toUpperCase();
+const SO_CUTOFF='2026-12-01';
+/* A = baris sheet (array of array). Kolom dikenali dari judul: NAMA..., STOCK/STOK/QTY/JUMLAH, SATUAN, KODE, BIN, STORE */
+function soParse(A){
+  let hi=-1,c={};
+  for(let i=0;i<Math.min(A.length,20);i++){const r=(A[i]||[]).map(soNorm);
+    const n=r.findIndex(v=>v.includes('NAMA')),q=r.findIndex(v=>/STOCK|STOK|QTY|JUMLAH|SALDO/.test(v));
+    if(n>=0&&q>=0){hi=i;c={n,q,u:r.findIndex(v=>v.includes('SATUAN')||v==='UOM'),k:r.findIndex(v=>/(^|\s)(KODE|CODE)(\s|$)/.test(v)),b:r.findIndex(v=>v==='BIN'||v.includes('LOKASI BIN')),s:r.findIndex(v=>v==='STORE'||v==='GUDANG')};break}}
+  if(hi<0)return {err:'Judul kolom tidak ditemukan. Excel harus punya kolom "NAMA BARANG" dan "Stock saat ini" (atau STOK / QTY / JUMLAH).'};
+  const map=new Map();let bad=0,dup=0;
+  for(let i=hi+1;i<A.length;i++){const r=A[i]||[],nama=String(r[c.n]??'').replace(/\s+/g,' ').trim();
+    if(!nama)continue;
+    const raw=r[c.q],q=typeof raw==='number'?raw:parseNum(raw);
+    if(q===''||!isFinite(q)){bad++;continue}
+    const kode=c.k>=0?String(r[c.k]??'').trim():'',key=kode||soNorm(nama);
+    if(map.has(key)){map.get(key).qty+=q;dup++;continue}
+    map.set(key,{kode,nama,qty:q,sat:c.u>=0?String(r[c.u]??'').trim():'',bin:c.b>=0?String(r[c.b]??'').trim():'',store:c.s>=0?String(r[c.s]??'').trim():''})}
+  return {list:[...map.values()],bad,dup}}
+/* cur = baris stok sekarang. Hasil: stok baru + ringkasan. Barang yang tidak ada di Excel dinolkan (bukan dihapus). */
+function soPlan(list,cur,income,bppb){
+  const byName=new Map(),byKode=new Map(),seen=new Set(cur.map(s=>String(s.kode)));
+  cur.forEach(s=>{const n=soNorm(s.nama);if(!byName.has(n))byName.set(n,[]);byName.get(n).push(s);
+    [s.kode,s.yon].forEach(k=>{k=String(k||'').trim();if(k&&!byKode.has(k))byKode.set(k,s)})});
+  const set=new Map(),adds=[];let g=0,dupZero=0;
+  list.forEach(x=>{
+    let hit=x.kode&&byKode.get(x.kode)?[byKode.get(x.kode)]:(byName.get(soNorm(x.nama))||[]);
+    hit=hit.filter(s=>!set.has(String(s.kode)));
+    if(hit.length){set.set(String(hit[0].kode),x);
+      /* nama sama di beberapa bin: baris pertama diisi angka SO, sisanya 0 */
+      hit.slice(1).forEach(s=>{set.set(String(s.kode),null);dupZero++})}
+    else{let k;do{g++;k='SMY-'+pad(g)}while(seen.has(k));seen.add(k);
+      adds.push({kode:k,yon:x.kode||'',acc:'',nama:x.nama,satuan:x.sat||'PCS',kategori:'',grup:'',guna:'',store:x.store||'',bin:x.bin||'',awal:x.qty,min:'',max:''})}});
+  let upd=0,zero=0;
+  const out=cur.map(s=>{const k=String(s.kode);
+    if(set.has(k)){const x=set.get(k);if(x){upd++;return {...s,awal:x.qty,satuan:s.satuan||x.sat||'PCS'}}return {...s,awal:0}}
+    zero++;return {...s,awal:0}});
+  const early=d=>/^\d{4}-\d\d-\d\d/.test(String(d||''))&&String(d).slice(0,10)<SO_CUTOFF;
+  const oldIn=income.filter(i=>i.jenis!=='NON'&&early(i.tanggal)).length,oldOut=bppb.filter(b=>b.rel!=='Rejected'&&early(b.tanggal)).length;
+  return {stock:[...out,...adds],upd,add:adds.length,zero,dupZero,oldIn,oldOut}}
+function soBackup(){try{const b=new Blob([JSON.stringify({dibuat:new Date().toISOString(),stock:rows('stock')})],{type:'application/json'}),a=document.createElement('a');
+  a.href=URL.createObjectURL(b);a.download='gudang-sermayam-backup-stok-'+new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')+'.json';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}catch(_){}}
+async function soImport(file){
+  if(!can('stock')){toast('Peran Anda tidak boleh mengubah stok');return}
+  let P;try{const X=await loadXLSX(),wb=X.read(await file.arrayBuffer(),{type:'array'});
+    P=soParse(X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:'',blankrows:false}))}
+  catch(e){toast('Gagal membaca Excel. Pastikan file .xlsx dan koneksi internet aktif');return}
+  if(P.err){toast(P.err);return}
+  if(!P.list.length){toast('Tidak ada baris barang di Excel');return}
+  const R=soPlan(P.list,rows('stock'),rows('income'),rows('bppb'));
+  const msg=`${P.list.length} barang dari Excel: ${R.upd} stok awal diperbarui, ${R.add} barang baru ditambahkan, ${R.zero+R.dupZero} barang dinolkan (tidak ada di Excel atau nama dobel).`
+    +(P.dup?` ${P.dup} baris Excel bernama sama dijumlahkan.`:'')+(P.bad?` ${P.bad} baris dilewati karena jumlah bukan angka.`:'')
+    +(R.oldIn+R.oldOut?` PERHATIAN: masih ada ${R.oldIn} barang datang dan ${R.oldOut} SJK sebelum 1 Des 2026 yang ikut dihitung.`:'')
+    +' Backup stok lama otomatis terunduh. Transaksi tidak diubah.';
+  confirmBox(msg,()=>{soBackup();saveRows('stock',R.stock);toast('Stok SO diimpor')},'Impor sekarang','Impor stok SO dari Excel')}
+
 /* ---------- barang datang per DO (banyak material), inventory dan non inventory ---------- */
 const tr_=s=>String(s??'').trim();
 const uid=()=>Math.random().toString(36).slice(2,9)+Math.random().toString(36).slice(2,5);
@@ -461,6 +517,9 @@ function grPaste(i0,f0,txt){
   renderGR();
   const last=document.querySelector(`[data-gl="${i0+lines.length-1}.${f0}"]`);if(last)last.focus();
   toast(`${lines.length} baris ditempel`);return true}
+/* 1 DO = 1 PR creator: nama yang diisi di satu baris ikut mengisi semua baris di bawahnya */
+function grPrAll(i){const g=S.gr,v=g.lines[i].pr;if(!tr_(v))return;
+  g.lines.forEach((l,j)=>{if(j<=i)return;l.pr=v;const el=document.querySelector(`[data-gl="${j}.pr"]`);if(el)el.value=v;grPr(j)})}
 function grPr(i){const l=S.gr.lines[i],p=prList().find(z=>lc(z.nama)===lc(l.pr));
   if(p&&p.divisi&&!tr_(l.divisi)){l.divisi=p.divisi;const el=document.getElementById(`gl_${i}_divisi`);if(el)el.value=p.divisi}}
 function grSave(){
@@ -897,8 +956,8 @@ function vStock(){
   const all=stockCalc(),kats=uniq(all.map(s=>s.kategori));
   const r=all.filter(s=>(!fs||s.st===fs)&&(!fk||s.kategori===fk)&&(!q||lc([s.kode,s.yon,s.acc,s.nama,s.bin,s.grup,s.guna].join(' ')).includes(q)));
   const c={AMAN:0,'REORDER / MENIPIS':0,'HABIS (0)':0,MINUS:0};all.forEach(s=>c[s.st]++);
-  const dupN=dupStock().length,seed=(can('stock')&&window.STOK_AWAL&&window.STOK_AWAL.length&&!rows('stock').length?`<button class="btn" data-act="stokawal">Muat stok awal (${window.STOK_AWAL.length} baris)</button>`:'')+(can('stock')&&dupN?`<button class="btn del" data-act="dedupstock">Bersihkan ${dupN} baris dobel</button>`:'');
-  return head('Stok Material',`${r.length} dari ${all.length} item · stok akhir = stok awal + datang − keluar (SJK) · klik ▸ untuk detail transaksi`,xlBtn('xlgud')+seed+W('addstock','+ Barang','stock'))+`
+  const soBtn=can('stock')?'<label class="btn" style="cursor:pointer" title="Ganti stok awal dengan hasil SO dari Excel">Impor SO dari Excel<input type="file" id="so_in" hidden accept=".xlsx,.xls,.csv"></label>':'',dupN=dupStock().length,seed=(can('stock')&&window.STOK_AWAL&&window.STOK_AWAL.length&&!rows('stock').length?`<button class="btn" data-act="stokawal">Muat stok awal (${window.STOK_AWAL.length} baris)</button>`:'')+(can('stock')&&dupN?`<button class="btn del" data-act="dedupstock">Bersihkan ${dupN} baris dobel</button>`:'');
+  return head('Stok Material',`${r.length} dari ${all.length} item · stok akhir = stok awal + datang − keluar (SJK) · klik ▸ untuk detail transaksi`,xlBtn('xlgud')+seed+soBtn+W('addstock','+ Barang','stock'))+`
   <div class="bar">${searchBox('q','Cari kode, nama, bin, group…')}${selBox('stat',Object.keys(c).map(k=>({v:k,l:k+' ('+c[k]+')'})),'Semua status')}${selBox('kat',kats,'Semua kategori')}</div>
   <div class="card tw" style="max-height:72vh"><table><thead><tr><th></th><th>Foto</th><th>Kode</th><th>Nama barang</th><th>Kategori</th><th>Lokasi</th><th>Sat.</th><th class="num">Awal</th><th class="num">Datang</th><th class="num">Keluar</th><th class="num">Akhir</th><th class="num">Min</th><th>Status</th><th></th></tr></thead><tbody>${
    r.map(s=>{const open=!!S.exp[s.kode];return `<tr><td><button class="btn sm" data-act="exp" data-v="${esc(s.kode)}" aria-expanded="${open}" aria-label="Detail transaksi ${esc(s.nama)}">${open?'▾':'▸'}</button></td><td>${s.foto?thImg(s.kode,'zoom'):(can('foto')?`<button class="th ph" data-act="foto" data-v="${esc(s.kode)}" title="Tambah foto" aria-label="Tambah foto">＋</button>`:'')}</td><td class="mono">${esc(s.kode)}</td><td>${esc(s.nama)}<div style="font-size:12px;color:var(--muted)">${esc([s.grup,s.guna].filter(Boolean).join(' · '))}</div></td><td>${esc(s.kategori||'')}</td><td class="mono">${esc([s.store,s.bin].filter(Boolean).join(' / '))}</td><td>${esc(s.satuan||'')}</td><td class="num">${nf(s.awal)}</td><td class="num">${nf(s.masuk)}</td><td class="num">${nf(s.keluar)}</td><td class="num"><b>${nf(s.akhir)}</b></td><td class="num">${s.min===''||s.min==null?'':nf(s.min)}</td><td>${stPill(s.st)}</td><td><div class="acts">${can('stock')||can('loc')?`<button class="btn sm" data-act="editstock" data-v="${esc(s.kode)}">Ubah</button>`:''}${can('foto')?`<button class="btn sm" data-act="foto" data-v="${esc(s.kode)}">Foto</button>`:''}</div></td></tr>${open?stockDetail(s):''}`}).join('')||'<tr><td colspan="14" class="empty">Tidak ada barang yang cocok. Admin bisa memuat stok awal dengan tombol di kanan atas.</td></tr>'}</tbody></table></div>`}
@@ -958,7 +1017,7 @@ document.addEventListener('click',e=>{
    exp:()=>{S.exp[v]=!S.exp[v];render()},foto:()=>openFoto(v),zoom:()=>zoomItem(v),zclose:closeZoom,
    zoomsrc:()=>{if(b.src)openZoom(b.src,S.foto?S.foto.nama:'')},fotosave:fotoSave,fotodel:fotoDel,
    addgr:()=>openGR(),editgr:()=>openGR(v),delgr:()=>delGR(v),
-   grline:()=>{const g=S.gr,p=[...g.lines].reverse().find(l=>tr_(l.kode))||g.lines[g.lines.length-1];g.lines.push(blankL(p));renderGR()},
+   grline:()=>{const g=S.gr,p=[...g.lines].reverse().find(l=>tr_(l.kode))||g.lines[g.lines.length-1];const nb=blankL(p);if(!tr_(nb.pr)){const f=g.lines.find(l=>tr_(l.pr));if(f)nb.pr=f.pr}g.lines.push(nb);renderGR()},
    grdel:()=>{const g=S.gr;g.lines.splice(+v,1);if(!g.lines.length)g.lines.push(blankL());renderGR()},
    grsave:grSave,grclose:closeAll,
    mksj:mkSJ,follow:()=>{const x=nonRows().find(z=>z.id===v);if(x)followBox([x])},
@@ -998,8 +1057,9 @@ document.addEventListener('input',e=>{
 document.addEventListener('change',e=>{
   const t=e.target,k=t.dataset&&t.dataset.bind;
   if(t.id==='foto_in'){fotoPick(t.files&&t.files[0]);return}
+  if(t.id==='so_in'){const f=t.files&&t.files[0];t.value='';if(f)soImport(f);return}
   if(S.modal&&S.modal.hooks&&S.modal.hooks.onField&&t.name)S.modal.hooks.onField(t.name,t.value);
-  if(S.gr&&t.dataset&&t.dataset.gl){const [i,f]=t.dataset.gl.split('.');S.gr.lines[+i][f]=t.value;if(f==='kode')grPick(+i);if(f==='pr')grPr(+i);return}
+  if(S.gr&&t.dataset&&t.dataset.gl){const [i,f]=t.dataset.gl.split('.');S.gr.lines[+i][f]=t.value;if(f==='kode')grPick(+i);if(f==='pr'){grPr(+i);grPrAll(+i)}return}
   if(t.dataset&&t.dataset.ck!==undefined){S.sel[t.dataset.ck]=t.checked;render();return}
   if(t.dataset&&t.dataset.ckall!==undefined){nonRows().filter(x=>!x.taken&&(fv('st','belum')!=='sudah')&&(!fv('dv')||x.divisi===fv('dv'))&&x.hari>=+fv('age','0')&&(!fv('q')||lc([x.do,x.kode,x.nama,x.po,x.divisi,x.pr].join(' ')).includes(lc(fv('q'))))).forEach(x=>{S.sel[x.id]=t.checked});render();return}
   if(k){if(t.type==='search')return;if(k==='selBPPB')S[k]=t.value;else S.f[k]=t.value;render();return}
