@@ -740,6 +740,17 @@ function toISODate(v){
   const d=new Date(t);return isNaN(d)?'':d.toISOString().slice(0,10)}
 function pendingBatch(){return 'BELUM-DO-'+Date.now().toString(36)}
 function isPendDO(d){return String(d||'').indexOf('BELUM-DO-')===0}
+function normName(v){return String(v||'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim()}
+function matchStockByName(cands){
+  const list=[...new Set((Array.isArray(cands)?cands:[cands]).map(normName).filter(Boolean))];
+  if(!list.length)return {err:'nama barang kosong'};
+  const best=rows('stock').map(x=>{const t=normName(x.nama);let sc=0;
+    list.forEach(q=>{let v=0;if(t===q)v=1;else{const qt=new Set(q.split(' ')),st=new Set(t.split(' '));let inter=0;qt.forEach(w=>{if(st.has(w))inter++});v=(2*inter)/((qt.size+st.size)||1);if(qt.size>=2&&inter===qt.size)v=Math.max(v,0.8)}if(v>sc)sc=v});
+    return {s:x,score:sc}}).filter(x=>x.score>0).sort((a,b)=>b.score-a.score);
+  const top=best[0],nm=list[0];
+  if(!top||top.score<0.6)return {err:'nama "'+nm+'" tidak ditemukan di Stok Material'};
+  if(top.score<1&&best[1]&&best[1].score>=top.score-0.05)return {err:'nama "'+nm+'" mirip dengan lebih dari satu barang, periksa namanya'};
+  return {s:top.s,score:top.score}}
 function parseImport(raw,batchDO){
   const keys=raw.length?Object.keys(raw[0]):[],H=mapHeaders(keys);
   const need=batchDO?['tanggal','kode','qty']:['do','tanggal','kode','qty'];
@@ -749,11 +760,14 @@ function parseImport(raw,batchDO){
   const existDO=new Set(rows('income').map(x=>String(x.do||'')));
   const out=raw.map((r,i)=>{
     const g=f=>H[f]?String(r[H[f]]??''):'';
-    const e=[],doRaw=tr_(g('do')),doNo=doRaw||batchDO||'',tgl=toISODate(r[H.tanggal]),kode=tr_(g('kode')),it=stk[kode];
+    const e=[],doRaw=tr_(g('do')),doNo=doRaw||batchDO||'',tgl=toISODate(r[H.tanggal]),nm=tr_(g('nama')),kodeIn=tr_(g('kode'));
+    let it=null,kode=kodeIn;
     const qty=parseFloat(g('qty').replace(',','.'));
     if(!doNo)e.push('No. DO kosong');
     if(!tgl)e.push('tanggal tidak valid');
-    if(!kode)e.push('kode kosong');else if(!it)e.push('kode '+kode+' belum ada di Stok Material');
+    if(nm){const alts=String(r['Nama Alt']||'').split('|').filter(Boolean);const mt=matchStockByName([nm,...alts]);if(mt.err)e.push(mt.err);else{it=mt.s;kode=it.kode}}
+    else if(kodeIn){it=stk[kodeIn]||null;if(!it)e.push('kode '+kodeIn+' belum ada di Stok Material');else kode=it.kode}
+    else e.push('nama barang kosong');
     if(!(qty>0))e.push('qty harus lebih dari 0');
     if(doNo&&existDO.has(doNo))e.push('DO '+doNo+' sudah tercatat');
     const jn=tr_(g('jenis')).toUpperCase();
@@ -791,20 +805,27 @@ function parsePDFList(lines){
   const PRRE=/(PR(?:\/L)?\/?GPA\d+)\s*(.*)$/;
   const anc=[];
   lines.forEach((ln,i)=>{const m=ln.match(ANCH);
-    if(m)anc.push({i,kode:m[1],po:m[3],qty:parseFloat(String(m[4]).replace(',','.')),sat:m[5],pr:'',pc:''});
+    if(m)anc.push({i,kode:m[1],nama:m[2].trim(),po:m[3],qty:parseFloat(String(m[4]).replace(',','.')),sat:m[5],pr:'',pc:'',frag:[]});
   });
   const isAnch=new Set(anc.map(a=>a.i));
-  // nomor PR dan nama pembuat: diambil dari baris terdekat (PR sering di atas/bawah baris kode)
   lines.forEach((ln,j)=>{
     if(isAnch.has(j))return;
-    const pm=ln.match(PRRE);if(!pm)return;
-    let best=null,bd=1e9;anc.forEach(a=>{const d=Math.abs(a.i-j);if(d<bd){bd=d;best=a}});
-    if(best&&!best.pr){best.pr=pm[1];best.pc=pm[2].trim()}
+    let bd=1e9;anc.forEach(a=>{const d=Math.abs(a.i-j);if(d<bd)bd=d});
+    const near=anc.filter(a=>Math.abs(a.i-j)===bd);
+    if(!near.length)return;
+    const pm=ln.match(PRRE);
+    if(pm){if(!near[0].pr){near[0].pr=pm[1];near[0].pc=pm[2].trim()}return}
+    if(bd<=1)near.forEach(a=>a.frag.push({i:j,t:ln}));   // nama yang terpotong: satu baris di atas atau di bawah
   });
   anc.forEach(a=>{const m=lines[a.i].match(PRRE);if(m){a.pr=m[1];a.pc=m[2].trim()}});
-  return anc.map(a=>({kode:a.kode,nama:'',qty:a.qty,sat:a.sat,po:a.po,pr:a.pc}));
+  return anc.map(a=>{
+    const parts=[...a.frag,{i:a.i,t:a.nama}].sort((x,y)=>x.i-y.i).map(x=>x.t).filter(Boolean);
+    const above=a.frag.filter(x=>x.i<a.i).map(x=>x.t).join(' '),below=a.frag.filter(x=>x.i>a.i).map(x=>x.t).join(' ');
+    const cand=[a.nama,above,below,...a.frag.map(x=>x.t),...a.frag.map(x=>a.nama+' '+x.t),...a.frag.map(x=>x.t+' '+a.nama)];
+    const alt=[...new Set(cand.map(x=>x.replace(/\s+/g,' ').trim()).filter(Boolean))].join('|');
+    return {kode:a.kode,nama:parts.join(' ').replace(/\s+/g,' ').trim(),alt,qty:a.qty,sat:a.sat,po:a.po,pr:a.pc};
+  });
 }
-
 let _pdfP=null;
 function loadPDFJS(){
   if(window.pdfjsLib)return Promise.resolve(window.pdfjsLib);
@@ -846,7 +867,7 @@ function pickPDF(meta){
       items.forEach(it=>{const k=it.po||'(tanpa PO)';
         if(!map[k]){map[k]={po:k,rawRows:[],do:''};groups.push(map[k])}
         map[k].rawRows.push({'No DO':'','Tanggal':meta.tanggal,'No GR':meta.gr,'Penerima':meta.penerima,
-          'Kode':it.kode,'Nama':it.nama,'Qty':it.qty,'Sat':it.sat,'No PO':it.po,'PR Creator':it.pr})});
+          'Kode':it.kode,'Nama':it.nama,'Nama Alt':it.alt,'Qty':it.qty,'Sat':it.sat,'No PO':it.po,'PR Creator':it.pr})});
       S.imp={mode:'po',file:f.name,total:items.length,batch,groups,dupOK:false};
       renderImp();
     }catch(e){toast(e.message||'Gagal membaca PDF')}};
@@ -1046,11 +1067,15 @@ async function fotoPick(file){
   f.busy=false;renderFoto()}
 async function fotoSave(){
   const f=S.foto;if(!f||!f.data)return;f.busy=true;renderFoto();
-  try{const id=fid(f.kode),meta={kode:String(f.kode),by:(USER&&USER.email)||'',at:new Date().toISOString()};
-    await fdb.doc('foto/'+id).set({...meta,img:f.data});await fdb.doc('fth/'+id).set({...meta,img:f.th});
-    FOTO.full[f.kode]=f.data;FOTO.th[f.kode]=f.th;const k=f.kode;S.foto=null;document.getElementById('layer').innerHTML='';
-    await saveLoc(k,{foto:true});toast('Foto disimpan')}
-  catch(e){f.busy=false;renderFoto();toast(e&&e.code==='permission-denied'?'Belum diizinkan. Publish firestore.rules terbaru (ada aturan foto).':'Gagal menyimpan foto')}}
+  const k=f.kode,id=fid(k),meta={kode:String(k),by:(USER&&USER.email)||'',at:new Date().toISOString()};
+  const gagal=(e,what)=>{const c=(e&&e.code)||'';
+    f.busy=false;renderFoto();
+    toast(c==='permission-denied'?('Akun '+(ROLE_NAME[ROLE]||ROLE||'ini')+' belum diizinkan menyimpan '+what+'. Admin perlu memastikan firestore.rules terbaru sudah dipublish.'):('Gagal menyimpan '+what+(c?' ('+c+')':'')))};
+  try{await fdb.doc('foto/'+id).set({...meta,img:f.data});await fdb.doc('fth/'+id).set({...meta,img:f.th})}
+  catch(e){gagal(e,'foto');return}
+  FOTO.full[k]=f.data;FOTO.th[k]=f.th;S.foto=null;document.getElementById('layer').innerHTML='';
+  try{await saveLoc(k,{foto:true});toast('Foto disimpan')}
+  catch(e){toast('Foto tersimpan, tetapi gagal ditandai di daftar'+(e&&e.code?' ('+e.code+')':''))}}
 function fotoDel(){
   const f=S.foto;if(!f)return;const k=f.kode;
   confirmBox('Hapus foto '+f.nama+'?',async()=>{
