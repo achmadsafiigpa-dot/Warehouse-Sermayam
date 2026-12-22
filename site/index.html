@@ -262,7 +262,7 @@ tr.dtl>td{background:var(--line2);padding:10px 14px}
 const NAMES=['master','cfg','stock','income','bppb','det','sjk','loc'];
 const T={}; const ready={}; let fdb=null,fauth=null,AUTH='loading',ROLE=null,USER=null,unsubs=[],canWrite=false,loadNote='Memuat data…';
 const S={view:'dashg',f:{},selBPPB:null,modal:null,det:null,sel:{},gr:null,selSJ:null,exp:{},foto:null};
-const VIEWS=[['dashg','Dashboard Gudang','Gudang'],['income','Barang Datang','Penerimaan'],['noninv','Non Inventory','Penerimaan'],['sjk','Surat Jalan Keluar (SJK)','Penerimaan'],['bppb','Register SJK Inventory','Stok'],['print','Cetak SJK Inventory','Stok'],['gipend','SJK Belum GI','Stok'],['stock','Stok Material','Stok'],['master','Master Data','Data'],['users','Kelola User','Data']];
+const VIEWS=[['dashg','Dashboard Gudang','Gudang'],['income','Barang Datang','Penerimaan'],['noninv','Non Inventory','Penerimaan'],['sjk','Surat Jalan Keluar (SJK)','Penerimaan'],['bppb','Register SJK Inventory','Stok'],['print','Cetak SJK Inventory','Stok'],['gipend','SJK Belum GI','Stok'],['stock','Stok Material','Stok'],['nofoto','Belum Ada Foto','Stok'],['master','Master Data','Data'],['users','Kelola User','Data']];
 
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nf=n=>new Intl.NumberFormat('id-ID',{maximumFractionDigits:2}).format(n||0);
@@ -684,6 +684,185 @@ function vUsers(){
   return head('Kelola User','Buat akun login dan atur peran. Berikan kata sandi sementara ke user, lalu user bisa menggantinya sendiri lewat Ganti kata sandi.',`<button class="btn pri" data-act="usrnew">+ User baru</button>`)+
   `<div class="card tw"><table><thead><tr><th>Email</th><th>Nama</th><th>Peran</th><th>Dibuat</th><th></th></tr></thead><tbody>${rows_||`<tr><td colspan="5" class="empty">${S.usersLoading||!S.users?'Memuat daftar user…':'Belum ada user.'}</td></tr>`}</tbody></table></div>`}
 
+/* ---------- cek nomor MT ke Yonyou (lewat Worker) ---------- */
+const WORKER_URL=(window.FIREBASE_CONFIG&&window.FIREBASE_CONFIG.workerUrl)||'';
+function renderMT(j){
+  if(!j.ada)return `<div class="banner" role="alert">Nomor <b>${esc(j.no)}</b> tidak ditemukan di Yonyou.</div>`;
+  const items=(j.items||[]).map((it,i)=>`<tr><td style="text-align:center">${i+1}</td><td class="mono">${esc(it.kode)}</td><td>${esc(it.nama)}</td><td style="text-align:right">${nf(it.qty)}</td><td>${esc(it.satuan)}</td></tr>`).join('')
+    ||'<tr><td colspan="5" class="empty">Tidak ada barang pada dokumen ini.</td></tr>';
+  return `<div class="card" style="padding:12px"><div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:8px"><b class="mono">${esc(j.no)}</b><span>Tanggal: ${fd(j.tanggal)}</span><span>Status: <b>${esc(String(j.status??''))}</b></span>${j.verifikasi?`<span>Approval: <b>${esc(j.verifikasi)}</b></span>`:''}${j.dibuat?`<span>Dibuat: ${esc(j.dibuat)}</span>`:''}</div>`+
+    `<div class="tw"><table><thead><tr><th>#</th><th>Kode</th><th>Nama barang</th><th class="num">Qty</th><th>Sat.</th></tr></thead><tbody>${items}</tbody></table></div></div>`}
+async function cekMT(){
+  const no=tr_((document.getElementById('rf_mt')||{}).value);
+  const out=document.getElementById('mtres');
+  if(!no){toast('Isi nomor MT dulu');return}
+  if(!WORKER_URL){if(out)out.innerHTML='<div class="banner" role="alert">Alamat Worker belum diisi di firebase-config.js (workerUrl).</div>';return}
+  if(out)out.innerHTML='<span class="hint">Mengecek ke Yonyou…</span>';
+  try{
+    const tok=await fauth.currentUser.getIdToken();
+    const r=await fetch(WORKER_URL.replace(/\/$/,'')+'/mt/'+encodeURIComponent(no),{headers:{Authorization:'Bearer '+tok}});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(j.error||('HTTP '+r.status));
+    if(out)out.innerHTML=renderMT(j);
+  }catch(e){if(out)out.innerHTML=`<div class="banner" role="alert">Gagal cek MT: ${esc(e.message||'error')}</div>`}}
+
+/* ---------- stok yang belum ada fotonya (bisa difilter per kategori) ---------- */
+function vNoFoto(){
+  const all=stockCalc().filter(x=>!x.foto),q=lc(fv('q')),kat=fv('nfkat');
+  const C={};all.forEach(x=>{const k=x.kategori||'(tanpa kategori)';C[k]=(C[k]||0)+1});
+  const catOpts=Object.entries(C).sort((a,b)=>b[1]-a[1]).map(([k,n])=>({v:k,l:k+' ('+n+')'}));
+  const list=all.filter(x=>(!kat||(x.kategori||'(tanpa kategori)')===kat)&&(!q||lc([x.kode,x.nama,x.kategori,x.bin].join(' ')).includes(q)));
+  const trs=list.map(x=>`<tr><td class="mono">${esc(x.kode)}</td><td>${esc(x.nama)}</td><td>${esc(x.kategori||'-')}</td><td class="mono">${esc([x.store,x.bin].filter(Boolean).join(' / '))}</td><td class="num">${nf(x.akhir)}</td><td>${can('foto')?`<button class="btn sm pri" data-act="foto" data-v="${esc(x.kode)}">Ambil foto</button>`:''}</td></tr>`).join('');
+  return head('Belum Ada Foto',`${list.length} dari ${all.length} item stok belum ada foto. Pilih kategori untuk memfilter.`)+
+  `<div class="bar">${searchBox('q','Cari kode atau nama…')}${selBox('nfkat',catOpts,'Semua kategori')}</div>`+
+  `<div class="card tw" style="max-height:72vh"><table><thead><tr><th>Kode</th><th>Nama barang</th><th>Kategori</th><th>Lokasi</th><th class="num">Stok akhir</th><th></th></tr></thead><tbody>${trs||'<tr><td colspan="6" class="empty">Semua item sudah ada fotonya.</td></tr>'}</tbody></table></div>`}
+
+/* ---------- import Excel barang datang ---------- */
+let _xlsxP=null;
+function loadXLSX(){
+  if(window.XLSX)return Promise.resolve(window.XLSX);
+  if(_xlsxP)return _xlsxP;
+  _xlsxP=new Promise((res,rej)=>{const sc=document.createElement('script');
+    sc.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+    sc.onload=()=>res(window.XLSX);
+    sc.onerror=()=>{_xlsxP=null;rej(new Error('Gagal memuat pembaca Excel. Periksa koneksi internet.'))};
+    document.head.appendChild(sc)});
+  return _xlsxP}
+const normH=v=>String(v||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+const HMAP={do:['nodo','do','nomordo','deliveryorder'],tanggal:['tanggal','tanggaldatang','tgl','tglterima'],kode:['kode','kodebarang','kodematerial','code'],nama:['nama','namabarang','namamaterial','material'],qty:['qty','jumlah','qtydatang','qtyterima'],sat:['sat','satuan','uom'],jenis:['jenis'],po:['nopo','po'],divisi:['divisi','divisipr'],pr:['prcreator','pr','pembuatpr'],gr:['nogr','gr'],penerima:['penerima'],ket:['keterangan','ket']};
+function mapHeaders(keys){const m={};Object.entries(HMAP).forEach(([f,alts])=>{const k=keys.find(x=>alts.includes(normH(x)));if(k)m[f]=k});return m}
+function toISODate(v){
+  if(v===''||v==null)return '';
+  if(typeof v==='number'){const d=new Date(Math.round((v-25569)*86400000));return isNaN(d)?'':d.toISOString().slice(0,10)}
+  const t=String(v).trim();
+  let m=t.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);if(m)return m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0');
+  m=t.match(/^(\d{4})-(\d{2})-(\d{2})/);if(m)return m[0];
+  const d=new Date(t);return isNaN(d)?'':d.toISOString().slice(0,10)}
+function parseImport(raw){
+  const keys=raw.length?Object.keys(raw[0]):[],H=mapHeaders(keys);
+  const miss=['do','tanggal','kode','qty'].filter(f=>!H[f]);
+  if(miss.length)return {error:'Kolom wajib tidak ditemukan: '+miss.join(', ')+'. Unduh template Excel dulu.'};
+  const stk={};rows('stock').forEach(x=>stk[String(x.kode)]=x);
+  const existDO=new Set(rows('income').map(x=>String(x.do||'')));
+  const out=raw.map((r,i)=>{
+    const g=f=>H[f]?String(r[H[f]]??''):'';
+    const e=[],doNo=tr_(g('do')),tgl=toISODate(r[H.tanggal]),kode=tr_(g('kode')),it=stk[kode];
+    const qty=parseFloat(g('qty').replace(',','.'));
+    if(!doNo)e.push('No. DO kosong');
+    if(!tgl)e.push('tanggal tidak valid');
+    if(!kode)e.push('kode kosong');else if(!it)e.push('kode '+kode+' belum ada di Stok Material');
+    if(!(qty>0))e.push('qty harus lebih dari 0');
+    if(doNo&&existDO.has(doNo))e.push('DO '+doNo+' sudah tercatat');
+    const jn=tr_(g('jenis')).toUpperCase();
+    return {n:i+2,e,row:{id:uid(),do:doNo,tanggal:tgl,gr:tr_(g('gr')),penerima:tr_(g('penerima')),ket:tr_(g('ket')),kode,
+      nama:it?it.nama:tr_(g('nama')),sat:tr_(g('sat'))||(it&&it.satuan)||'PCS',jenis:jn.indexOf('NON')>=0?'NON':'INV',
+      qty:isNaN(qty)?0:qty,po:tr_(g('po')),divisi:tr_(g('divisi')),pr:tr_(g('pr')),gt:'',to:'',ti:'',taken:false}}})
+  return {rows:out}}
+function importGRPick(){
+  if(!can('txn')){toast('Akun ini belum punya izin import');return}
+  const inp=document.createElement('input');inp.type='file';inp.accept='.xlsx,.xls,.csv';
+  inp.onchange=async()=>{const f=inp.files&&inp.files[0];if(!f)return;
+    try{const X=await loadXLSX();
+      const wb=X.read(await f.arrayBuffer(),{type:'array'});
+      const raw=X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:'',raw:true});
+      if(!raw.length){toast('File kosong');return}
+      const res=parseImport(raw);
+      if(res.error){toast(res.error);return}
+      S.imp={file:f.name,total:raw.length,rows:res.rows};renderImp();
+    }catch(e){toast(e.message||'Gagal membaca file')}};
+  inp.click()}
+/* ---------- import PDF daftar pengiriman ---------- */
+// ----- parser PDF daftar pengiriman (dipakai juga di aplikasi) -----
+function parsePDFList(lines){
+  const ANCH=/^(\d{6,12})\s+(.*?)\s*(GPA\d{10,}|PO\.GPA\.[\w.]+)\s+([\d.,]+)\s+(\S+)\s*(.*)$/;
+  const PRRE=/(PR(?:\/L)?\/?GPA\d+)\s*(.*)$/;
+  const anc=[];
+  lines.forEach((ln,i)=>{const m=ln.match(ANCH);
+    if(m)anc.push({i,kode:m[1],po:m[3],qty:parseFloat(String(m[4]).replace(',','.')),sat:m[5],pr:'',pc:''});
+  });
+  const isAnch=new Set(anc.map(a=>a.i));
+  // nomor PR dan nama pembuat: diambil dari baris terdekat (PR sering di atas/bawah baris kode)
+  lines.forEach((ln,j)=>{
+    if(isAnch.has(j))return;
+    const pm=ln.match(PRRE);if(!pm)return;
+    let best=null,bd=1e9;anc.forEach(a=>{const d=Math.abs(a.i-j);if(d<bd){bd=d;best=a}});
+    if(best&&!best.pr){best.pr=pm[1];best.pc=pm[2].trim()}
+  });
+  anc.forEach(a=>{const m=lines[a.i].match(PRRE);if(m){a.pr=m[1];a.pc=m[2].trim()}});
+  return anc.map(a=>({kode:a.kode,nama:'',qty:a.qty,sat:a.sat,po:a.po,pr:a.pc}));
+}
+
+let _pdfP=null;
+function loadPDFJS(){
+  if(window.pdfjsLib)return Promise.resolve(window.pdfjsLib);
+  if(_pdfP)return _pdfP;
+  _pdfP=new Promise((res,rej)=>{const sc=document.createElement('script');
+    sc.src='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    sc.onload=()=>{window.pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';res(window.pdfjsLib)};
+    sc.onerror=()=>{_pdfP=null;rej(new Error('Gagal memuat pembaca PDF. Periksa koneksi internet.'))};
+    document.head.appendChild(sc)});
+  return _pdfP}
+async function pdfLines(file){
+  const L=await loadPDFJS();
+  const doc=await L.getDocument({data:await file.arrayBuffer()}).promise;
+  const out=[];
+  for(let p=1;p<=doc.numPages;p++){
+    const tc=await (await doc.getPage(p)).getTextContent();
+    const items=tc.items.filter(it=>String(it.str||'').trim()).map(it=>({s:it.str,x:it.transform[4],b:Math.round(it.transform[5]/3)}));
+    items.sort((a,b)=>b.b-a.b||a.x-b.x);
+    let cur=null,lastB=null;
+    items.forEach(it=>{if(cur===null||it.b!==lastB){cur={parts:[]};out.push(cur);lastB=it.b}cur.parts.push(it.s)});
+  }
+  return out.map(l=>l.parts.join(' ').replace(/\s+/g,' ').trim()).filter(Boolean)}
+function importPDFStart(){
+  if(!can('txn')){toast('Akun ini belum punya izin import');return}
+  openForm('Import PDF · isi data DO dulu',[
+    {k:'do',l:'No. DO (wajib)',req:1,full:1},
+    {k:'tanggal',l:'Tanggal datang (wajib)',t:'date',req:1},
+    {k:'gr',l:'No. GR (opsional)'},
+    {k:'penerima',l:'Penerima (opsional)'}],
+    {tanggal:today()},o=>pickPDF(o),
+    'PDF hasil cetak daftar barang. Satu PDF untuk satu DO. Kode, PO, dan qty dibaca dari PDF, nama dan satuan diambil dari Stok Material.');
+}
+function pickPDF(meta){
+  const inp=document.createElement('input');inp.type='file';inp.accept='.pdf,application/pdf';
+  inp.onchange=async()=>{const f=inp.files&&inp.files[0];if(!f)return;
+    try{
+      const items=parsePDFList(await pdfLines(f));
+      if(!items.length){toast('Tidak ada baris barang yang terbaca dari PDF');return}
+      const raw=items.map(it=>({'No DO':meta.do,'Tanggal':meta.tanggal,'No GR':meta.gr,'Penerima':meta.penerima,
+        'Kode':it.kode,'Nama':it.nama,'Qty':it.qty,'Sat':it.sat,'No PO':it.po,'PR Creator':it.pr}));
+      const res=parseImport(raw);
+      if(res.error){toast(res.error);return}
+      S.imp={file:f.name,total:raw.length,rows:res.rows,dupOK:false};renderImp();
+    }catch(e){toast(e.message||'Gagal membaca PDF')}};
+  inp.click()}
+function dupKeys(rowsArr){
+  const c={};rowsArr.forEach(r=>{const k=[r.row.kode,r.row.po,r.row.qty,r.row.sat].join('|');c[k]=(c[k]||0)+1});
+  return c}
+function renderImp(){
+  const m=S.imp;if(!m)return;
+  const ok=m.rows.filter(r=>!r.e.length),bad=m.rows.filter(r=>r.e.length),dos=new Set(ok.map(r=>r.row.do));
+  const dc=dupKeys(m.rows),isDup=r=>dc[[r.row.kode,r.row.po,r.row.qty,r.row.sat].join('|')]>1,dupN=m.rows.filter(isDup).length;
+  const trs=m.rows.slice(0,200).map(r=>`<tr${r.e.length?' style="background:rgba(255,80,80,.08)"':isDup(r)?' style="background:rgba(242,184,75,.12)"':''}><td>${r.n}</td><td class="mono">${esc(r.row.do)}</td><td>${esc(r.row.tanggal)}</td><td class="mono">${esc(r.row.kode)}</td><td>${esc(r.row.nama)}</td><td style="text-align:right">${nf(r.row.qty)}</td><td>${esc(r.row.sat)}</td><td>${r.e.length?`<span style="color:var(--bad)">${esc(r.e.join('; '))}</span>`:isDup(r)?'<span style="color:var(--warn)">Baris kembar, cek lagi</span>':'<span style="color:var(--ok)">OK</span>'}</td></tr>`).join('');
+  document.getElementById('layer').innerHTML=`<div class="modalbg"><div class="modal" role="dialog" aria-label="Import barang datang" style="width:min(980px,96vw)"><h3>Import barang datang</h3>
+  <p class="hint">${esc(m.file)} · ${m.total} baris dibaca: <b>${ok.length} siap</b>, <b>${bad.length} perlu diperbaiki</b>, ${dos.size} DO baru.</p>
+  ${bad.length?'<div class="banner" role="alert">Import belum bisa disimpan. Perbaiki baris yang bertanda merah di file Excel, lalu import ulang.</div>':''}
+  ${dupN?`<div class="banner" role="alert">Ada ${dupN} baris kembar (kode, PO, qty, dan satuan sama). Jika memang benar dua baris, klik tombol konfirmasi di bawah. Jika salah cetak, batalkan lalu perbaiki PDF.</div><div style="margin:8px 0"><button type="button" class="btn ${m.dupOK?'pri':''}" data-act="impdup">${m.dupOK?'✓ Baris kembar sudah dicek':'Saya sudah cek, baris kembar itu memang benar'}</button></div>`:''}
+  <div class="tw" style="max-height:52vh"><table><thead><tr><th>Baris</th><th>No. DO</th><th>Tanggal</th><th>Kode</th><th>Nama</th><th class="num">Qty</th><th>Sat.</th><th>Status</th></tr></thead><tbody>${trs}</tbody></table></div>
+  ${m.rows.length>200?`<p class="hint">Menampilkan 200 dari ${m.rows.length} baris.</p>`:''}
+  <div class="actions" style="margin-top:14px"><button type="button" class="btn" data-act="mclose">Batal</button><button type="button" class="btn pri" data-act="impsave"${bad.length||!ok.length||(dupN&&!m.dupOK)?' disabled':''}>Simpan ${ok.length} baris</button></div></div></div>`}
+function saveImp(){
+  const m=S.imp;if(!m)return;
+  if(m.rows.some(r=>r.e.length)){toast('Masih ada baris yang salah');return}
+  const dc=dupKeys(m.rows);if(m.rows.some(r=>dc[[r.row.kode,r.row.po,r.row.qty,r.row.sat].join('|')]>1)&&!m.dupOK){toast('Konfirmasi baris kembar dulu');return}
+  const n=m.rows.length;saveRows('income',[...rows('income'),...m.rows.map(r=>r.row)]);
+  S.imp=null;document.getElementById('layer').innerHTML='';toast(n+' baris barang datang diimport')}
+function templateGR(){
+  loadXLSX().then(X=>{const ws=X.utils.aoa_to_sheet([['No DO','Tanggal','Kode','Nama','Qty','Sat','Jenis','No PO','Divisi','PR Creator','No GR','Penerima','Keterangan'],
+    ['DO/ADV/0001','2026-12-16','190089900088','HOSE CLAMP DOUBLE BOLT SL 76 2 INCH - ANY',15,'Pieces','Inventory','GPA842612020023','ADMIN PORT','ADMIN PORT','GR-0001','Budi','']]);
+    const wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,'Barang Datang');X.writeFile(wb,'template-barang-datang.xlsx')}).catch(e=>toast(e.message))}
+
 /* ---------- GRRN (Good Receive & Return Note) ---------- */
 function grrnPrint(list){S.grrn=list;S.view='grrn';render();window.scrollTo(0,0)}
 function grrnPaper(d){
@@ -796,7 +975,7 @@ function renderFoto(){
   L.innerHTML=`<div class="modalbg" data-act="mclose-bg"><div class="modal" role="dialog" aria-label="Foto material"><h3>Foto material</h3><div style="color:var(--muted);margin-bottom:8px">${esc(f.kode)} · ${esc(f.nama)}</div>
   <div style="text-align:center;min-height:140px;background:var(--line2);border-radius:8px;padding:8px">${img?`<img src="${img}" alt="Foto ${esc(f.nama)}" style="max-width:100%;max-height:50vh;border-radius:6px;cursor:zoom-in" data-act="zoomsrc">`:'<div class="empty">Belum ada foto</div>'}</div>
   ${f.busy?'<p style="color:var(--muted)">Memproses…</p>':''}
-  <div class="actions" style="justify-content:space-between"><span style="display:flex;gap:8px;flex-wrap:wrap">${can('foto')?`<label class="btn">Pilih / ambil foto<input type="file" accept="image/*" id="foto_in" hidden></label>${f.cur&&!f.data?'<button class="btn del" data-act="fotodel">Hapus foto</button>':''}`:''}</span><span style="display:flex;gap:8px"><button class="btn" data-act="mclose">Tutup</button>${f.data?'<button class="btn pri" data-act="fotosave">Simpan foto</button>':''}</span></div></div></div>`}
+  <div class="actions" style="justify-content:space-between"><span style="display:flex;gap:8px;flex-wrap:wrap">${can('foto')?`<label class="btn">Pilih dari file<input type="file" accept="image/*" id="foto_in" hidden></label><label class="btn pri">Buka kamera<input type="file" accept="image/*" capture="environment" id="foto_cam" hidden></label>${f.cur&&!f.data?'<button class="btn del" data-act="fotodel">Hapus foto</button>':''}`:''}</span><span style="display:flex;gap:8px"><button class="btn" data-act="mclose">Tutup</button>${f.data?'<button class="btn pri" data-act="fotosave">Simpan foto</button>':''}</span></div></div></div>`}
 async function compressPair(file){
   const url=URL.createObjectURL(file);
   try{
@@ -836,8 +1015,8 @@ function refCard(b){const w=can('txn');
   return `<div class="card noprint" style="margin-bottom:14px"><h2>Nomor MT & GI · ${esc(b.sjk||b.nomor)}</h2><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;align-items:end">`+
   `<div class="fld"><label for="rf_mt">No. MT Yonyou</label><input id="rf_mt" value="${esc(mtOf(b))}"${w?'':' disabled'}></div>`+
   `<div class="fld"><label for="rf_gi">No. GI</label><input id="rf_gi" value="${esc(b.gi||'')}" placeholder="isi setelah GI terbit"${w?'':' disabled'}></div>`+
-  (w?`<div><button class="btn pri" data-act="saverefs" data-v="${esc(b.nomor)}">Simpan MT & GI</button></div>`:'')+
-  `</div>${tr_(b.gi)?'':'<p class="hint" style="margin:8px 0 0">GI belum diisi. SJK ini ada di menu SJK Belum GI.</p>'}</div>`}
+  (w?`<div><button class="btn" data-act="cekmt">Cek MT di Yonyou</button></div><div><button class="btn pri" data-act="saverefs" data-v="${esc(b.nomor)}">Simpan MT & GI</button></div>`:'')+
+  `<div id="mtres" style="margin-top:10px"></div></div>${tr_(b.gi)?'':'<p class="hint" style="margin:8px 0 0">GI belum diisi. SJK ini ada di menu SJK Belum GI.</p>'}</div>`}
 function vGiPend(){
   const q=lc(fv('q'));
   const list=[...rows('bppb')].filter(b=>b.rel!=='Rejected'&&!tr_(b.gi)).sort((a,b)=>String(a.tanggal).localeCompare(String(b.tanggal))||(a.seq||0)-(b.seq||0))
@@ -1061,13 +1240,14 @@ function vDashG(){
   const tile=(k,l,a,c)=>`<div class="card kpi click" data-act="mv" data-v="${k}" tabindex="0" role="button" style="${cat===k?'border-color:var(--brand);background:var(--brand-soft)':''}"><div class="l">${l}</div><div class="v">${a.length}<span style="font-size:16px;color:var(--muted)"> item</span></div><div class="s">${c}</div></div>`;
   const noGR=rows('income').filter(x=>!x.gr).map(x=>({...x,hari:Math.max(0,x.tanggal?dayDiff(today(),x.tanggal):0)})).sort((a,b)=>b.hari-a.hari);
   const grBlock=`<div class="card" style="margin-bottom:14px"><h2>Material belum di-GR <span style="font-weight:400;color:var(--muted);font-size:13px">· ${noGR.length} baris · ${new Set(noGR.map(x=>x.do)).size} DO</span></h2><div class="tw" style="max-height:320px"><table><thead><tr><th>Tgl datang</th><th>No. DO</th><th>Kode</th><th>Nama barang</th><th>Jenis</th><th class="num">Qty</th><th class="num">Umur</th></tr></thead><tbody>${noGR.slice(0,30).map(x=>`<tr><td>${fd(x.tanggal)}</td><td class="mono">${esc(x.do||'')}</td><td class="mono">${esc(x.kode)}</td><td>${esc(x.nama||'')}</td><td>${jenisPill(x.jenis||'INV')}</td><td class="num">${nf(x.qty)} ${esc(x.sat||'')}</td><td class="num">${pill(x.hari+' hari',x.hari>=7?'p-bad':x.hari>=3?'p-warn':'p-info')}</td></tr>`).join('')||'<tr><td colspan="7" class="empty">Semua barang datang sudah punya nomor GR.</td></tr>'}</tbody></table></div><div class="in">${noGR.length>30?`Menampilkan 30 teratas dari ${noGR.length}. `:''}<button class="btn sm" data-act="go" data-view="income" data-fk="gf" data-fv="belum">Lihat dan isi GR di Barang Datang →</button></div></div>`;
+  const nofotoN=st.filter(s=>!s.foto).length;
   return head('Dashboard Gudang','Stok material, transit, permintaan barang, dan kedatangan',xlBtn('xlgud'))+dashTop(st,need,nonP,none)+grBlock+`
   <div class="kpis">
    ${kp('data-act="go" data-view="stock" data-fk="stat" data-fv="REORDER / MENIPIS"','Perlu di-order',need.length,`dari ${st.length} item stok`,need.length?'var(--bad)':'var(--ok)')}
    ${kp(goAtr('bppb'),'SJK inventory bulan ini',bm.length,`${wait} menunggu persetujuan`)}
    ${kp(goAtr('bppb'),'Barang keluar bulan ini',nf(kM),'total qty dari SJK')}
    ${kp(goAtr('income'),'Barang datang bulan ini',nf(mM),'total qty penerimaan')}
-   ${kp(goAtr('noninv'),'Non inventory belum diambil',nonP.length,nonP.length?`terlama ${nonMax} hari`:'semua sudah diambil',nonP.length?'var(--warn)':'var(--ok)')}
+   ${kp(goAtr('nofoto'),'Belum ada foto',nofotoN,'item stok tanpa foto',nofotoN?'var(--warn)':'var(--ok)')}${kp(goAtr('noninv'),'Non inventory belum diambil',nonP.length,nonP.length?`terlama ${nonMax} hari`:'semua sudah diambil',nonP.length?'var(--warn)':'var(--ok)')}
   </div>
   <div class="card" style="margin-bottom:12px"><h2>Barang yang perlu di-order</h2><div class="bar" style="padding:8px 14px 0"><span style="color:var(--muted);font-size:12.5px">Saran order = stok maksimum (atau 2 × minimum jika maksimum kosong) dikurangi stok sekarang, minimal 1.</span><span class="spacer"></span><button class="btn" data-act="xlorder">Unduh Excel</button></div><div class="tw" style="max-height:360px"><table><thead><tr><th>Kode</th><th>Nama barang</th><th>Lokasi</th><th class="num">Stok</th><th class="num">Min</th><th class="num">Max</th><th class="num">Saran order</th><th>Status</th></tr></thead><tbody>${
    need.map(s=>`<tr class="click" data-act="dtitem" data-v="${esc(s.kode)}" tabindex="0" role="button"><td class="mono">${esc(s.kode)}</td><td>${esc(s.nama)}<div style="font-size:12px;color:var(--muted)">${esc(s.kategori||'')}</div></td><td class="mono">${esc([s.store,s.bin].filter(Boolean).join(' / '))}</td><td class="num"><b>${nf(s.akhir)}</b></td><td class="num">${s.min===''||s.min==null?'':nf(s.min)}</td><td class="num">${s.max===''||s.max==null?'':nf(s.max)}</td><td class="num"><b>${nf(s.saran)}</b> ${esc(s.satuan||'')}</td><td>${stPill(s.st)}</td></tr>`).join('')||'<tr><td colspan="8" class="empty">Semua stok aman, tidak ada yang perlu di-order</td></tr>'}</tbody></table></div></div>
@@ -1090,7 +1270,7 @@ function vIncome(){
     .filter(o=>(!jf||o.ls.some(x=>(x.jenis||'INV')===jf))&&(!gf||o.ls.some(x=>gf==='belum'?!x.gr:!!x.gr))&&(!q||lc([o.d,...o.ls.map(x=>[x.kode,x.nama,(sb[String(x.kode)]||{}).nama,x.po,x.divisi,x.pr,x.gr].join(' '))].join(' ')).includes(q)))
     .sort((a,b)=>String(b.t).localeCompare(String(a.t)));
   const st=x=>(x.jenis||'INV')==='NON'?(x.taken?pill('Diambil','p-ok')+`<div style="font-size:12px;color:var(--muted)">${esc(x.sj||'')}</div>`:pill('Belum diambil · '+Math.max(0,x.tanggal?dayDiff(today(),x.tanggal):0)+' hari','p-warn')):pill('Masuk stok','p-ok');
-  return head('Barang Datang','Penerimaan per nomor DO. Inventory masuk stok, non inventory dipantau di halaman Non Inventory',xlBtn('xlgud')+`<button class="btn" data-act="grrnall">Pilih semua DO</button><button class="btn" data-act="grrnsel">Cetak GRRN terpilih (<span id="grrnN">${Object.keys(S.grSel||{}).length}</span>)</button>`+W('addgr','+ Barang datang (DO)','txn'))+`
+  return head('Barang Datang','Penerimaan per nomor DO. Inventory masuk stok, non inventory dipantau di halaman Non Inventory',xlBtn('xlgud')+`<button class="btn" data-act="impgr"${can('txn')?'':' disabled'}>Import Excel</button><button class="btn" data-act="impdoc"${can('txn')?'':' disabled'}>Import PDF</button><button class="btn" data-act="imptpl">Template Excel</button><button class="btn" data-act="grrnall">Pilih semua DO</button><button class="btn" data-act="grrnsel">Cetak GRRN terpilih (<span id="grrnN">${Object.keys(S.grSel||{}).length}</span>)</button>`+W('addgr','+ Barang datang (DO)','txn'))+`
   <div class="bar">${searchBox('q','Cari DO, kode, nama, PO, divisi…')}${selBox('jn',JENIS,'Semua jenis')}${selBox('gf',[{v:'belum',l:'Belum GR'},{v:'sudah',l:'Sudah GR'}],'Semua status GR')}</div>
   <div class="card tw"><table><thead><tr><th>Kode</th><th>Nama barang</th><th>Jenis</th><th class="num">Qty</th><th>Sat.</th><th>No. GR</th><th>No. TO</th><th>No. TI</th><th>No. PO</th><th>Divisi PR</th><th>PR creator</th><th>Status</th></tr></thead><tbody>${
    groups.map(o=>{const f=o.ls[0],ni=o.ls.filter(x=>x.jenis==='NON').length;
@@ -1198,11 +1378,11 @@ function vMaster(){
   <div class="card"><h2>Petugas gudang</h2><div class="in"><div class="chips">${(m.gudang||[]).map((x,i)=>`<span class="chip">${esc(x)}${can('master')?`<button aria-label="Hapus ${esc(x)}" data-act="mdel" data-k="gudang" data-v="${i}">×</button>`:''}</span>`).join('')||'<span style="color:var(--muted)">Kosong</span>'}</div>${can('master')?`<div class="addrow"><input id="ma_gudang" placeholder="Tambah…" data-enter="madd" data-k="gudang" aria-label="Tambah petugas gudang"><button class="btn" data-act="madd" data-k="gudang">Tambah</button></div>`:''}</div></div>
   <div class="card"><h2>Notifikasi BPPB (WhatsApp)</h2><div class="in"><div class="grid2">${cfgIn('waBPPB','WhatsApp tujuan untuk BPPB','08xxxxxxxxxx (kosong = pilih kontak atau grup saat kirim)')}${cfgIn('appUrl','Alamat aplikasi yang dicantumkan di pesan','https://username.github.io/nama-repo/')}${cfgIn('approvers','Batasi approve ke email tertentu (pisahkan koma; kosong = semua akun editor boleh)','manager@perusahaan.com, kepala.gudang@perusahaan.com')}</div></div></div>
   </div>`}
-const VF={grrn:vGRRN,dashg:vDashG,income:vIncome,users:vUsers,noninv:vNon,sjk:vSJ,bppb:vBPPB,print:vPrint,gipend:vGiPend,stock:vStock,master:vMaster};
+const VF={nofoto:vNoFoto,grrn:vGRRN,dashg:vDashG,income:vIncome,users:vUsers,noninv:vNon,sjk:vSJ,bppb:vBPPB,print:vPrint,gipend:vGiPend,stock:vStock,master:vMaster};
 const clone=o=>JSON.parse(JSON.stringify(o));
 const mAdd=k=>{const i=document.getElementById('ma_'+k);const x=i&&i.value.trim();if(!x)return;const m=clone(M());(m[k]=m[k]||[]).push(x);save('master',m)};
 const normM=()=>{const m=clone(M());m.divisi=divList().map(clone);m.pr=prList().map(clone);return m};
-const closeAll=()=>{S.modal=null;S.gr=null;S.foto=null;S.im=null;document.getElementById('layer').innerHTML=''};
+const closeAll=()=>{S.modal=null;S.gr=null;S.foto=null;S.im=null;S.imp=null;document.getElementById('layer').innerHTML=''};
 
 function render(){
   const ae=document.activeElement;const keep=ae&&ae.id&&document.getElementById('main').contains(ae)?{id:ae.id,s:ae.selectionStart,e:ae.selectionEnd}:null;
@@ -1249,7 +1429,7 @@ document.addEventListener('click',e=>{
    addbppb:addBPPB,editbppb:()=>editBPPB(v),delbppb:()=>delBPPB(v),openprint:()=>{S.selBPPB=v;S.view='print';render()},
    additem:()=>addItem(v),delitem:()=>saveRows('det',rows('det').filter((_,i)=>i!==+v)),
    rel:()=>relDoc(v),appr:()=>apprDoc(v,b.dataset.r),notif:()=>{const o=bppbBy(v);if(o)notifyBox(o)},
-   logout:()=>doLogout(),pw:()=>openPw(),grrnone:()=>grrnPrint([v]),grrnsel:()=>{const ids=Object.keys(S.grSel||{});if(!ids.length){toast('Centang DO dulu di daftar');return}grrnPrint(ids)},grrnprint:()=>window.print(),grrnall:()=>{const ds=[...new Set(rows('income').map(x=>String(x.do||'')).filter(Boolean))];const all=ds.length&&ds.every(d=>(S.grSel||{})[d]);S.grSel={};if(!all)ds.forEach(d=>S.grSel[d]=1);render()},splashskip:()=>{if(S.splash){S.splash=null;hideSplash()}},renamekode:()=>openRename(v),usrnew:()=>openNewUser(),usrrole:()=>openRole(v),usrdel:()=>delUser(v),usrreset:()=>resetPw(v),imadd:()=>{syncIM();S.im.lines.push({item:'',qty:''});renderIM()},imdel:()=>{syncIM();S.im.lines.splice(+v,1);renderIM()},imsave:()=>saveIM(),saverefs:()=>{const mt=(document.getElementById('rf_mt')||{}).value,gi=(document.getElementById('rf_gi')||{}).value;saveRefs(v,{mt:tr_(mt),gi:tr_(gi)});toast('Nomor MT & GI disimpan')},savegi:()=>{const el=document.getElementById('gi_'+v),g=tr_(el&&el.value);if(!g){toast('Isi nomor GI dulu');return}saveRefs(v,{gi:g});toast('GI '+g+' disimpan')},dlbppb:()=>download('SJK '+S.selBPPB),
+   logout:()=>doLogout(),pw:()=>openPw(),impdoc:()=>importPDFStart(),impdup:()=>{if(S.imp){S.imp.dupOK=!S.imp.dupOK;renderImp()}},impgr:()=>importGRPick(),imptpl:()=>templateGR(),impsave:()=>saveImp(),cekmt:()=>cekMT(),grrnone:()=>grrnPrint([v]),grrnsel:()=>{const ids=Object.keys(S.grSel||{});if(!ids.length){toast('Centang DO dulu di daftar');return}grrnPrint(ids)},grrnprint:()=>window.print(),grrnall:()=>{const ds=[...new Set(rows('income').map(x=>String(x.do||'')).filter(Boolean))];const all=ds.length&&ds.every(d=>(S.grSel||{})[d]);S.grSel={};if(!all)ds.forEach(d=>S.grSel[d]=1);render()},splashskip:()=>{if(S.splash){S.splash=null;hideSplash()}},renamekode:()=>openRename(v),usrnew:()=>openNewUser(),usrrole:()=>openRole(v),usrdel:()=>delUser(v),usrreset:()=>resetPw(v),imadd:()=>{syncIM();S.im.lines.push({item:'',qty:''});renderIM()},imdel:()=>{syncIM();S.im.lines.splice(+v,1);renderIM()},imsave:()=>saveIM(),saverefs:()=>{const mt=(document.getElementById('rf_mt')||{}).value,gi=(document.getElementById('rf_gi')||{}).value;saveRefs(v,{mt:tr_(mt),gi:tr_(gi)});toast('Nomor MT & GI disimpan')},savegi:()=>{const el=document.getElementById('gi_'+v),g=tr_(el&&el.value);if(!g){toast('Isi nomor GI dulu');return}saveRefs(v,{gi:g});toast('GI '+g+' disimpan')},dlbppb:()=>download('SJK '+S.selBPPB),
    madd:()=>mAdd(b.dataset.k),
    mdel:()=>{const k=b.dataset.k,m=normM();m[k].splice(+v,1);save('master',m)},
    adddiv:()=>{const n=document.getElementById('dv_n').value.trim();if(!n)return;const m=normM();if(m.divisi.some(d=>lc(d.nama)===lc(n))){toast('Divisi sudah ada');return}
@@ -1279,7 +1459,7 @@ document.addEventListener('input',e=>{
   if(t.id==='fu_msg'){const x=document.getElementById('fu_wa');if(x)x.href=x.dataset.base+encodeURIComponent(t.value)}});
 document.addEventListener('change',e=>{
   const t=e.target,k=t.dataset&&t.dataset.bind;
-  if(t.id==='foto_in'){fotoPick(t.files&&t.files[0]);return}
+  if(t.id==='foto_in'||t.id==='foto_cam'){const f=t.files&&t.files[0];t.value='';fotoPick(f);return}
   if(S.modal&&S.modal.hooks&&S.modal.hooks.onField&&t.name)S.modal.hooks.onField(t.name,t.value);
   if(S.gr&&t.dataset&&t.dataset.gl){const [i,f]=t.dataset.gl.split('.');S.gr.lines[+i][f]=t.value;if(f==='kode')grPick(+i);if(f==='pr')grPr(+i);return}
   if(t.dataset&&t.dataset.ck!==undefined){S.sel[t.dataset.ck]=t.checked;render();return}
