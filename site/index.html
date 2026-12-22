@@ -829,13 +829,12 @@ async function pdfLines(file){
   return out.map(l=>l.parts.join(' ').replace(/\s+/g,' ').trim()).filter(Boolean)}
 function importPDFStart(){
   if(!can('txn')){toast('Akun ini belum punya izin import');return}
-  openForm('Import PDF · isi data DO dulu',[
-    {k:'do',l:'No. DO (boleh kosong, isi nanti)',full:1},
+  openForm('Import PO dari PDF',[
     {k:'tanggal',l:'Tanggal datang (wajib)',t:'date',req:1},
-    {k:'gr',l:'No. GR (opsional)'},
-    {k:'penerima',l:'Penerima (opsional)'}],
+    {k:'penerima',l:'Penerima (opsional)'},
+    {k:'gr',l:'No. GR (opsional)'}],
     {tanggal:today()},o=>pickPDF(o),
-    'PDF hasil cetak daftar barang. Kode, PO, dan qty dibaca dari PDF, nama dan satuan diambil dari Stok Material. Jika No. DO dikosongkan, isi nanti lewat tombol Isi No. DO di daftar Barang Datang.');
+    'Satu PDF boleh berisi banyak PO. Setelah dibaca, isi No. DO untuk tiap PO di layar pratinjau. No. DO boleh dikosongkan dan diisi nanti.');
 }
 function pickPDF(meta){
   const inp=document.createElement('input');inp.type='file';inp.accept='.pdf,application/pdf';
@@ -843,18 +842,56 @@ function pickPDF(meta){
     try{
       const items=parsePDFList(await pdfLines(f));
       if(!items.length){toast('Tidak ada baris barang yang terbaca dari PDF');return}
-      const raw=items.map(it=>({'No DO':meta.do,'Tanggal':meta.tanggal,'No GR':meta.gr,'Penerima':meta.penerima,
-        'Kode':it.kode,'Nama':it.nama,'Qty':it.qty,'Sat':it.sat,'No PO':it.po,'PR Creator':it.pr}));
-      const res=parseImport(raw,pendingBatch());
-      if(res.error){toast(res.error);return}
-      S.imp={file:f.name,total:raw.length,rows:res.rows,dupOK:false};renderImp();
+      const batch=pendingBatch(),groups=[],map={};
+      items.forEach(it=>{const k=it.po||'(tanpa PO)';
+        if(!map[k]){map[k]={po:k,rawRows:[],do:''};groups.push(map[k])}
+        map[k].rawRows.push({'No DO':'','Tanggal':meta.tanggal,'No GR':meta.gr,'Penerima':meta.penerima,
+          'Kode':it.kode,'Nama':it.nama,'Qty':it.qty,'Sat':it.sat,'No PO':it.po,'PR Creator':it.pr})});
+      S.imp={mode:'po',file:f.name,total:items.length,batch,groups,dupOK:false};
+      renderImp();
     }catch(e){toast(e.message||'Gagal membaca PDF')}};
   inp.click()}
+function syncPO(m){
+  document.querySelectorAll('[data-impdo]').forEach(el=>{const g=m.groups[+el.dataset.impdo];if(g)g.do=el.value})}
+function evalPO(m){
+  return m.groups.map((g,gi)=>{
+    const doTyped=tr_(g.do),ph='BELUM-DO-'+m.batch+'-'+gi;
+    const res=parseImport(g.rawRows.map(r=>({...r,'No DO':doTyped})),doTyped?'':ph);
+    return {gi,po:g.po,doTyped,res:res.error?[]:res.rows,bad:res.error?1:res.rows.filter(r=>r.e.length).length,err:res.error||''}})}
+function renderPO(m){
+  syncPO(m);
+  const ev=evalPO(m);
+  const totalRows=ev.reduce((a,e)=>a+e.res.length,0),badN=ev.filter(e=>e.bad).length;
+  const flat=ev.flatMap(e=>e.res),dc=dupKeys(flat),isDup=r=>dc[[r.row.kode,r.row.po,r.row.qty,r.row.sat].join('|')]>1;
+  const dupN=flat.filter(isDup).length;
+  const trs=ev.map(e=>{
+    const items=e.res.map(r=>r.row.kode).slice(0,4).join(', ')+(e.res.length>4?' … +'+(e.res.length-4):'');
+    const errs=e.err?[e.err]:[...new Set(e.res.flatMap(r=>r.e))];
+    const st=e.bad?`<span style="color:var(--bad)">${esc(errs.join('; '))}</span>`:(!e.doTyped?'<span style="color:var(--warn)">OK, No. DO diisi nanti</span>':'<span style="color:var(--ok)">OK</span>');
+    return `<tr${e.bad?' style="background:rgba(255,80,80,.08)"':''}><td class="mono">${esc(e.po)}</td><td style="text-align:center">${e.res.length}</td><td style="text-align:right">${nf(e.res.reduce((a,r)=>a+(r.row.qty||0),0))}</td><td><div style="font-size:12px;color:var(--muted)">${esc(items)}</div></td><td><input class="grin" style="width:150px" value="${esc(e.doTyped)}" placeholder="No. DO" data-impdo="${e.gi}" aria-label="No. DO untuk PO ${esc(e.po)}"></td><td>${st}</td></tr>`}).join('');
+  document.getElementById('layer').innerHTML=`<div class="modalbg"><div class="modal" role="dialog" aria-label="Import PO dari PDF" style="width:min(1060px,96vw)"><h3>Import PO dari PDF</h3>
+  <p class="hint">${esc(m.file)} · ${m.total} baris barang · <b>${ev.length} PO</b>. Isi No. DO untuk tiap PO. Kosongkan kalau belum tahu, nanti diisi lewat Isi No. DO.</p>
+  ${badN?`<div class="banner" role="alert">${badN} PO masih ada yang salah (lihat kolom Status). Perbaiki, lalu klik Cek ulang.</div>`:''}
+  ${dupN?`<div class="banner" role="alert">Ada ${dupN} baris kembar (kode, PO, qty, dan satuan sama). Jika memang benar, klik tombol konfirmasi. Jika salah cetak, batalkan dan perbaiki PDF.</div><div style="margin:8px 0"><button type="button" class="btn ${m.dupOK?'pri':''}" data-act="impdup">${m.dupOK?'✓ Baris kembar sudah dicek':'Saya sudah cek, baris kembar itu memang benar'}</button></div>`:''}
+  <div class="tw" style="max-height:56vh"><table><thead><tr><th>No. PO</th><th class="num">Baris</th><th class="num">Total qty</th><th>Barang</th><th>No. DO</th><th>Status</th></tr></thead><tbody>${trs}</tbody></table></div>
+  <div class="actions" style="margin-top:14px"><button type="button" class="btn" data-act="mclose">Batal</button><button type="button" class="btn" data-act="impcheck">Cek ulang</button><button type="button" class="btn pri" data-act="impsave"${badN||(dupN&&!m.dupOK)?' disabled':''}>Simpan ${totalRows} baris (${ev.length} PO)</button></div></div></div>`;
+  hydrate(document.getElementById('layer'))}
+function savePO(){
+  const m=S.imp;if(!m)return;syncPO(m);
+  const ev=evalPO(m);
+  if(ev.some(e=>e.bad)){toast('Masih ada PO yang salah');renderImp();return}
+  const flat=ev.flatMap(e=>e.res),dc=dupKeys(flat);
+  if(flat.some(r=>dc[[r.row.kode,r.row.po,r.row.qty,r.row.sat].join('|')]>1)&&!m.dupOK){toast('Konfirmasi baris kembar dulu');renderImp();return}
+  const add=flat.map(r=>r.row);
+  saveRows('income',[...rows('income'),...add]);
+  S.imp=null;document.getElementById('layer').innerHTML='';
+  toast(add.length+' baris dari '+ev.length+' PO diimport')}
 function dupKeys(rowsArr){
   const c={};rowsArr.forEach(r=>{const k=[r.row.kode,r.row.po,r.row.qty,r.row.sat].join('|');c[k]=(c[k]||0)+1});
   return c}
 function renderImp(){
   const m=S.imp;if(!m)return;
+  if(m.mode==='po')return renderPO(m);
   const ok=m.rows.filter(r=>!r.e.length),bad=m.rows.filter(r=>r.e.length),dos=new Set(ok.map(r=>r.row.do));
   const dc=dupKeys(m.rows),isDup=r=>dc[[r.row.kode,r.row.po,r.row.qty,r.row.sat].join('|')]>1,dupN=m.rows.filter(isDup).length;
   const trs=m.rows.slice(0,200).map(r=>`<tr${r.e.length?' style="background:rgba(255,80,80,.08)"':isDup(r)?' style="background:rgba(242,184,75,.12)"':''}><td>${r.n}</td><td class="mono">${esc(r.row.do)}</td><td>${esc(r.row.tanggal)}</td><td class="mono">${esc(r.row.kode)}</td><td>${esc(r.row.nama)}</td><td style="text-align:right">${nf(r.row.qty)}</td><td>${esc(r.row.sat)}</td><td>${r.e.length?`<span style="color:var(--bad)">${esc(r.e.join('; '))}</span>`:isDup(r)?'<span style="color:var(--warn)">Baris kembar, cek lagi</span>':(isPendDO(r.row.do)?'<span style="color:var(--warn)">OK, No. DO diisi nanti</span>':'<span style="color:var(--ok)">OK</span>')}</td></tr>`).join('');
@@ -867,6 +904,7 @@ function renderImp(){
   <div class="actions" style="margin-top:14px"><button type="button" class="btn" data-act="mclose">Batal</button><button type="button" class="btn pri" data-act="impsave"${bad.length||!ok.length||(dupN&&!m.dupOK)?' disabled':''}>Simpan ${ok.length} baris</button></div></div></div>`}
 function saveImp(){
   const m=S.imp;if(!m)return;
+  if(m.mode==='po'){savePO();return}
   if(m.rows.some(r=>r.e.length)){toast('Masih ada baris yang salah');return}
   const dc=dupKeys(m.rows);if(m.rows.some(r=>dc[[r.row.kode,r.row.po,r.row.qty,r.row.sat].join('|')]>1)&&!m.dupOK){toast('Konfirmasi baris kembar dulu');return}
   const n=m.rows.length;saveRows('income',[...rows('income'),...m.rows.map(r=>r.row)]);
@@ -1442,7 +1480,7 @@ document.addEventListener('click',e=>{
    addbppb:addBPPB,editbppb:()=>editBPPB(v),delbppb:()=>delBPPB(v),openprint:()=>{S.selBPPB=v;S.view='print';render()},
    additem:()=>addItem(v),delitem:()=>saveRows('det',rows('det').filter((_,i)=>i!==+v)),
    rel:()=>relDoc(v),appr:()=>apprDoc(v,b.dataset.r),notif:()=>{const o=bppbBy(v);if(o)notifyBox(o)},
-   logout:()=>doLogout(),pw:()=>openPw(),isido:()=>isiDO(v),impdoc:()=>importPDFStart(),impdup:()=>{if(S.imp){S.imp.dupOK=!S.imp.dupOK;renderImp()}},impgr:()=>importGRPick(),imptpl:()=>templateGR(),impsave:()=>saveImp(),cekmt:()=>cekMT(),grrnone:()=>grrnPrint([v]),grrnsel:()=>{const ids=Object.keys(S.grSel||{});if(!ids.length){toast('Centang DO dulu di daftar');return}grrnPrint(ids)},grrnprint:()=>window.print(),grrnall:()=>{const ds=[...new Set(rows('income').map(x=>String(x.do||'')).filter(Boolean))];const all=ds.length&&ds.every(d=>(S.grSel||{})[d]);S.grSel={};if(!all)ds.forEach(d=>S.grSel[d]=1);render()},splashskip:()=>{if(S.splash){S.splash=null;hideSplash()}},renamekode:()=>openRename(v),usrnew:()=>openNewUser(),usrrole:()=>openRole(v),usrdel:()=>delUser(v),usrreset:()=>resetPw(v),imadd:()=>{syncIM();S.im.lines.push({item:'',qty:''});renderIM()},imdel:()=>{syncIM();S.im.lines.splice(+v,1);renderIM()},imsave:()=>saveIM(),saverefs:()=>{const mt=(document.getElementById('rf_mt')||{}).value,gi=(document.getElementById('rf_gi')||{}).value;saveRefs(v,{mt:tr_(mt),gi:tr_(gi)});toast('Nomor MT & GI disimpan')},savegi:()=>{const el=document.getElementById('gi_'+v),g=tr_(el&&el.value);if(!g){toast('Isi nomor GI dulu');return}saveRefs(v,{gi:g});toast('GI '+g+' disimpan')},dlbppb:()=>download('SJK '+S.selBPPB),
+   logout:()=>doLogout(),pw:()=>openPw(),impcheck:()=>{if(S.imp)renderImp()},isido:()=>isiDO(v),impdoc:()=>importPDFStart(),impdup:()=>{if(S.imp){S.imp.dupOK=!S.imp.dupOK;renderImp()}},impgr:()=>importGRPick(),imptpl:()=>templateGR(),impsave:()=>saveImp(),cekmt:()=>cekMT(),grrnone:()=>grrnPrint([v]),grrnsel:()=>{const ids=Object.keys(S.grSel||{});if(!ids.length){toast('Centang DO dulu di daftar');return}grrnPrint(ids)},grrnprint:()=>window.print(),grrnall:()=>{const ds=[...new Set(rows('income').map(x=>String(x.do||'')).filter(Boolean))];const all=ds.length&&ds.every(d=>(S.grSel||{})[d]);S.grSel={};if(!all)ds.forEach(d=>S.grSel[d]=1);render()},splashskip:()=>{if(S.splash){S.splash=null;hideSplash()}},renamekode:()=>openRename(v),usrnew:()=>openNewUser(),usrrole:()=>openRole(v),usrdel:()=>delUser(v),usrreset:()=>resetPw(v),imadd:()=>{syncIM();S.im.lines.push({item:'',qty:''});renderIM()},imdel:()=>{syncIM();S.im.lines.splice(+v,1);renderIM()},imsave:()=>saveIM(),saverefs:()=>{const mt=(document.getElementById('rf_mt')||{}).value,gi=(document.getElementById('rf_gi')||{}).value;saveRefs(v,{mt:tr_(mt),gi:tr_(gi)});toast('Nomor MT & GI disimpan')},savegi:()=>{const el=document.getElementById('gi_'+v),g=tr_(el&&el.value);if(!g){toast('Isi nomor GI dulu');return}saveRefs(v,{gi:g});toast('GI '+g+' disimpan')},dlbppb:()=>download('SJK '+S.selBPPB),
    madd:()=>mAdd(b.dataset.k),
    mdel:()=>{const k=b.dataset.k,m=normM();m[k].splice(+v,1);save('master',m)},
    adddiv:()=>{const n=document.getElementById('dv_n').value.trim();if(!n)return;const m=normM();if(m.divisi.some(d=>lc(d.nama)===lc(n))){toast('Divisi sudah ada');return}
