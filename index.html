@@ -322,17 +322,6 @@ table.cards td:empty{display:none}
 .pvbox{width:min(960px,100%);background:var(--bg);border-radius:16px;padding:0 12px 12px}
 .pvbar{position:sticky;top:-16px;z-index:2;background:var(--bg);padding:12px 0;margin:0;border-radius:16px 16px 0 0}
 }
-/* ===== Lapisan kilap ===== */
-@media screen{
-:root{--gloss:linear-gradient(180deg,rgba(255,255,255,.26),rgba(255,255,255,.08) 48%,rgba(255,255,255,0) 50%,rgba(0,0,0,.12))}
-.top,.btn.pri,.appbar,.tabbar button[aria-current="page"] svg{background-image:var(--gloss),var(--grad)}
-.top,.btn.pri,.appbar{box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 8px 20px rgba(2,28,19,.3)}
-.top{animation:none}
-nav.side{background-image:linear-gradient(115deg,rgba(255,255,255,.14),rgba(255,255,255,0) 38%),linear-gradient(170deg,#01130d,#06402b 55%,#0f6b48)}
-nav.side button[aria-current="page"],body nav.side button{background-image:var(--gloss)}
-.tabbar{background:color-mix(in srgb,var(--panel) 82%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
-.pv.open{backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
-}
 </style>
 
 <div class="app">
@@ -1676,9 +1665,6 @@ render();
       er=>{ready[n]=true;loadNote='Gagal memuat data ('+(er.code||'error')+')';render()})));
   });
 })();
-})();
-</script>
-<script>
 /* ===== Shell mobile: app bar, navigasi bawah, tabel jadi kartu ===== */
 (()=>{
 const main=document.getElementById('main'),nav=document.getElementById('nav');
@@ -1707,8 +1693,6 @@ function sync(){
 new MutationObserver(sync).observe(main,{childList:true});
 sync();
 })();
-</script>
-<script>
 /* Buka/tutup preview SJK */
 (()=>{
 const set=v=>{S.sjOpen=v;const p=document.querySelector('.pv');if(p)p.classList.toggle('open',!!v)};
@@ -1717,5 +1701,6 @@ document.addEventListener('click',e=>{
   else if(e.target.closest('[data-pvclose],[data-nav],[data-act="go"]')||e.target.classList.contains('pv'))set(0);
 },true);
 document.addEventListener('keydown',e=>{if(e.key==='Escape')set(0)});
+})();
 })();
 </script>
