@@ -243,6 +243,38 @@ tr.dtl>td{background:var(--line2);padding:10px 14px}
 .grrn-paper .ret{margin-top:12px;font-size:12px}
 .grrn-paper .lines{border-bottom:1px solid #333;height:24px;margin-top:6px}
 @media print{.grrn-paper{page-break-after:always;margin:0}.grrn-paper:last-child{page-break-after:auto}}
+/* ===== Tema hijau tua glossy ===== */
+:root{--bg:#f2f7f4;--ink:#0f241b;--muted:#5a7268;--line:#d7e6de;--line2:#e6f0eb;--brand:#0b5d3f;--brand-ink:#fff;--brand-soft:#dcf2e7;--nav-ink:#d3efe1;--nav-active:rgba(255,255,255,.16);--grad:linear-gradient(135deg,#021c13,#0b5d3f 55%,#168a5c);--gold:#e3a33b;--teal:#13857d;--plum:#6b3fa0}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#07130e;--panel:#0e2119;--ink:#e7f4ed;--muted:#93b3a4;--line:#214334;--line2:#183227;--brand:#4fd39b;--brand-ink:#032015;--brand-soft:#123b2a;--nav-active:rgba(255,255,255,.14);color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#07130e;--panel:#0e2119;--ink:#e7f4ed;--muted:#93b3a4;--line:#214334;--line2:#183227;--brand:#4fd39b;--brand-ink:#032015;--brand-soft:#123b2a;--nav-active:rgba(255,255,255,.14);color-scheme:dark}
+@media screen{
+body{background:radial-gradient(900px 420px at 100% 0,color-mix(in srgb,var(--gold) 13%,transparent),transparent),var(--bg)}
+nav.side{background:linear-gradient(170deg,#01130d,#06402b 55%,#0f6b48)}
+nav.side button{transition:background .2s,transform .2s}
+nav.side button:hover{transform:translateX(3px)}
+nav.side button[aria-current="page"]{box-shadow:inset 3px 0 0 var(--gold)}
+.top{background:var(--grad);background-size:180% 180%;color:#fff;padding:18px;border-radius:16px;box-shadow:0 10px 24px rgba(11,93,63,.25)}
+.top .sub{color:#cdeedd}
+.top .btn{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.35);color:#fff}
+.top .btn.pri{background:var(--gold);border-color:var(--gold);color:#14210f}
+.top select{color:#0f241b;background:#fff;border-radius:8px}
+.btn{border-radius:10px;transition:transform .15s,box-shadow .15s}
+.btn:hover{transform:translateY(-1px);box-shadow:0 4px 12px rgba(11,93,63,.18)}
+.btn:active{transform:scale(.96)}
+.btn.pri{background:var(--grad);border-color:transparent;color:#fff}
+.card{border-radius:14px}
+.card h2{color:var(--brand)}
+th{color:var(--brand);background:color-mix(in srgb,var(--brand-soft) 55%,var(--panel))}
+.kpi{--c:var(--brand);border-top:4px solid var(--c);background:linear-gradient(160deg,color-mix(in srgb,var(--c) 14%,var(--panel)),var(--panel) 70%);transition:transform .2s}
+.kpi:hover{transform:translateY(-3px)}
+.kpi:nth-child(4n+2){--c:var(--gold)}.kpi:nth-child(4n+3){--c:var(--teal)}.kpi:nth-child(4n+4){--c:var(--plum)}
+}
+@media screen and (prefers-reduced-motion:no-preference){
+.top{animation:flow 10s ease infinite alternate}
+.enter>*{animation:rise .35s ease both}
+}
+@keyframes flow{to{background-position:100% 100%}}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}
 </style>
 
 <div class="app">
